@@ -1,0 +1,21 @@
+schema-version: 1
+id: spectrum:manuscript_fragment
+type: VEX
+
+display:
+  name: "&d文字碎片"
+  name-visible: true
+
+attributes:
+  max-health: 28.0
+  attack-damage: 5.0
+  movement-speed: 0.35
+
+behavior:
+  skill: spectrum:manuscript_fragment_behavior
+  period: 20t
+
+events:
+  death:
+    - spectrum:manuscript_fragment_death
+

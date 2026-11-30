@@ -115,7 +115,7 @@ class MobConfigRepository(
     }
 }
 
-private fun Configuration.toPlainMap(): Map<String, Any?> = valuesToPlain(getValues(false))
+internal fun Configuration.toPlainMap(): Map<String, Any?> = valuesToPlain(getValues(false))
 
 private fun valuesToPlain(values: Map<String, Any?>): Map<String, Any?> = values.mapValues { (_, value) -> valueToPlain(value) }
 

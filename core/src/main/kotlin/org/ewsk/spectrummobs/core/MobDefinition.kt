@@ -88,11 +88,16 @@ data class MobBehaviorDefinition(
 )
 
 data class MobMovementDefinition(
-    val controller: String = "none",
+    val controller: String,
+    val updatePeriodTicks: Long = 1L,
+    val hover: HoverMovementSettings? = null,
+    val options: Map<String, String> = emptyMap()
+)
+
+data class HoverMovementSettings(
     val hoverHeight: Double = 3.0,
     val targetDistance: Double = 8.0,
-    val speed: Double = 0.25,
-    val updatePeriodTicks: Long = 1L
+    val speed: Double = 0.25
 )
 
 data class MobModel(

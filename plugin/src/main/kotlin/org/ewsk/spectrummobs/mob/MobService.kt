@@ -70,26 +70,51 @@ class MobService(
         is SpawnPlan.Ready -> spawnPrepared(plan, location, summonOwner, batchId, executionId, tag)
     }
 
+    private class NoRoom : RuntimeException()
+    private data class SpawnerOrigin(val rule: String, val wild: Boolean, val fits: (Entity) -> Boolean, val register: (Entity) -> Unit)
+
+    internal fun spawnFromSpawner(id: String, location: Location, rule: String, wild: Boolean,
+                                  fits: (Entity) -> Boolean, register: (Entity) -> Unit): MobSpawnResult =
+        when (val plan = prepareSpawn(id, location)) {
+            is SpawnPlan.Failed -> plan.result
+            is SpawnPlan.Ready -> spawnPrepared(plan, location, null, null, null, null, SpawnerOrigin(rule, wild, fits, register))
+        }
+
     private fun spawnPrepared(
         plan: SpawnPlan.Ready, location: Location, summonOwner: Entity?,
-        batchId: UUID?, executionId: UUID?, tag: String?
+        batchId: UUID?, executionId: UUID?, tag: String?, origin: SpawnerOrigin? = null
     ): MobSpawnResult {
         val definition = plan.definition
-        val entity = runCatching { plan.world.spawnEntity(location, plan.type) }.getOrElse {
-            return MobSpawnResult.Failed("Entity spawn failed: ${it.message ?: it.javaClass.simpleName}")
+        val entity = try {
+            if (origin == null) plan.world.spawnEntity(location, plan.type) else {
+                val type = plan.type.entityClass?.asSubclass(LivingEntity::class.java)
+                    ?: return MobSpawnResult.Failed("Spawner requires a living entity type: ${plan.type}")
+                val check = java.util.function.Consumer<LivingEntity> { if (!origin.fits(it)) throw NoRoom() }
+                spawnChecked(plan.world, location, type, check)
+            }
+        } catch (_: NoRoom) {
+            return MobSpawnResult.Failed("No safe ground for this entity", OperationCode.CONDITION_FAILED)
+        } catch (e: Exception) {
+            return MobSpawnResult.Failed("Entity spawn failed: ${e.message ?: e.javaClass.simpleName}")
         }
         return try {
             val instanceId = UUID.randomUUID()
             MobIdentity.mark(entity, definition.id.toString(), instanceId)
+            origin?.let { MobIdentity.markSpawner(entity, it.rule, it.wild) }
             summonOwner?.let { MobIdentity.markSummonOwner(entity, it.uniqueId) }
             if (batchId != null && executionId != null) MobIdentity.markSummonBatch(entity, batchId, executionId)
             tag?.let(entity::addScoreboardTag)
             // SpectrumMobs 管理的实体不能按原版远距离刷怪规则自动消失。
-            entity.isPersistent = true
+            entity.isPersistent = origin?.wild != true
             preventNaturalRemoval(entity)
             applyDefinition(entity, definition)
+            definition.model?.takeIf { it.provider == "player-skin" }?.let { MannequinSkin.apply(entity, it) }
             phaseTracker.initialize(entity, definition)?.let { applyPhase(entity, definition, it) }
             definition.model?.let { MobIdentity.markModel(entity, it) }
+            if (origin != null) {
+                check(entity.isValid && !entity.isDead) { "Entity creation was cancelled" }
+                origin.register(entity)
+            }
             reportIntegrationFailures(
                 MobIntegrationRegistry.notifySpawn(MobSpawnContext(entity, definition))
             )
@@ -102,6 +127,20 @@ class MobService(
             MobIdentity.markSummonCleanup(entity)
             entity.remove()
             MobSpawnResult.Failed("Entity initialization failed for ${definition.id}: ${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /** 旧版 Bukkit 的生成前回调使用同名的 Bukkit Consumer。两条路径都在实体进入世界前校验。 */
+    @Suppress("DEPRECATION")
+    private fun spawnChecked(world: World, location: Location, type: Class<out LivingEntity>,
+                             check: java.util.function.Consumer<LivingEntity>): Entity {
+        return try {
+            world.spawn(location, type, check)
+        } catch (_: NoSuchMethodError) {
+            val legacy = org.bukkit.util.Consumer<LivingEntity> { check.accept(it) }
+            val method = World::class.java.getMethod("spawn", Location::class.java, Class::class.java, org.bukkit.util.Consumer::class.java)
+            try { method.invoke(world, location, type, legacy) as Entity }
+            catch (e: java.lang.reflect.InvocationTargetException) { throw e.targetException }
         }
     }
 
@@ -130,12 +169,13 @@ class MobService(
         .flatMap { it.entities }
         .filter { it.isValid && !it.isDead && !MobIdentity.isSummonCleanup(it) && MobIdentity.summonOwner(it) == ownerId }
 
-    fun cleanupSummons(owner: Entity): Int {
+    fun cleanupSummons(owner: Entity, force: Boolean = false): Int {
+        if (!force && MobIdentity.lifecycleOwner(owner) != null) return 0
         val cleanup = findDefinition(owner)?.summons?.cleanupOnDeath ?: true
         if (!cleanup) return 0
         val summons = summonedBy(owner.uniqueId)
         summons.forEach { MobIdentity.markSummonCleanup(it) }
-        summons.forEach { cleanupSummons(it); it.remove() }
+        summons.forEach { cleanupSummons(it, force = true); it.remove() }
         return summons.size
     }
 
@@ -159,7 +199,7 @@ class MobService(
         if (!actualDefinition.equals(definition.id.toString(), ignoreCase = true)) {
             return MobKillResult.Failed("Entity $uuid is not a managed mob of type ${definition.id}")
         }
-        cleanupSummons(entity)
+        cleanupSummons(entity, force = true)
         entity.remove()
         return MobKillResult.Killed(entity, definition.id.toString())
     }
@@ -169,7 +209,7 @@ class MobService(
         .filter(MobIdentity::isManaged)
         .mapNotNull { entity ->
             val definitionId = MobIdentity.definitionId(entity) ?: return@mapNotNull null
-            cleanupSummons(entity)
+            cleanupSummons(entity, force = true)
             entity.remove()
             MobKillResult.Killed(entity, definitionId)
         }
@@ -228,33 +268,35 @@ class MobService(
 
     private fun applyEquipment(equipment: EntityEquipment?, definitions: Map<String, EquipmentDefinition>) {
         if (equipment == null) return
+        // Native mannequins have equipment but Paper only exposes drop chances for Mob.
+        val supportsDropChance = equipment.holder is org.bukkit.entity.Mob
         definitions.forEach { (slot, definition) ->
             val material = Material.matchMaterial(definition.material) ?: return@forEach
             val item = org.bukkit.inventory.ItemStack(material)
             when (slot.lowercase()) {
                 "main-hand", "mainhand" -> {
                     equipment.setItemInMainHand(item)
-                    equipment.setItemInMainHandDropChance(definition.dropChance.toFloat())
+                    if (supportsDropChance) equipment.setItemInMainHandDropChance(definition.dropChance.toFloat())
                 }
                 "off-hand", "offhand" -> {
                     equipment.setItemInOffHand(item)
-                    equipment.setItemInOffHandDropChance(definition.dropChance.toFloat())
+                    if (supportsDropChance) equipment.setItemInOffHandDropChance(definition.dropChance.toFloat())
                 }
                 "head", "helmet" -> {
                     equipment.helmet = item
-                    equipment.helmetDropChance = definition.dropChance.toFloat()
+                    if (supportsDropChance) equipment.helmetDropChance = definition.dropChance.toFloat()
                 }
                 "chest", "chestplate" -> {
                     equipment.chestplate = item
-                    equipment.chestplateDropChance = definition.dropChance.toFloat()
+                    if (supportsDropChance) equipment.chestplateDropChance = definition.dropChance.toFloat()
                 }
                 "legs", "leggings" -> {
                     equipment.leggings = item
-                    equipment.leggingsDropChance = definition.dropChance.toFloat()
+                    if (supportsDropChance) equipment.leggingsDropChance = definition.dropChance.toFloat()
                 }
                 "feet", "boots" -> {
                     equipment.boots = item
-                    equipment.bootsDropChance = definition.dropChance.toFloat()
+                    if (supportsDropChance) equipment.bootsDropChance = definition.dropChance.toFloat()
                 }
             }
         }

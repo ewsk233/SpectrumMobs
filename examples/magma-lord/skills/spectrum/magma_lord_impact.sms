@@ -1,0 +1,13 @@
+skill magma_lord_impact {
+    requires event.name == "projectile_hit"
+    if (event.hitType == "entity") {
+        if (condition.isLiving(target)) {
+            mechanic.ignite(target, 3s)
+        }
+    } else {
+        mechanic.particles.circle(event.hitPosition, FLAME, 2, 24)
+        for player in targeter.players.within(event.hitPosition, 2) {
+            mechanic.damage(player, 4)
+        }
+    }
+}

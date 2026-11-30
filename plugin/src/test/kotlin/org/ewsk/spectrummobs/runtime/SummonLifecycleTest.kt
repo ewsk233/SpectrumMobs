@@ -7,16 +7,14 @@ import org.bukkit.Server
 import org.bukkit.World
 import org.bukkit.entity.Entity
 import org.bukkit.entity.Player
-import org.bukkit.entity.TextDisplay
+import org.bukkit.entity.Mob
 import org.bukkit.persistence.PersistentDataContainer
 import org.bukkit.persistence.PersistentDataType
 import org.bukkit.util.Vector
 import org.ewsk.spectrummobs.core.MobDefinition
 import org.ewsk.spectrummobs.core.OperationCode
 import org.ewsk.spectrummobs.core.ResourceId
-import org.ewsk.spectrummobs.core.MobModel
-import org.ewsk.spectrummobs.integration.MobSpawnContext
-import org.ewsk.spectrummobs.visual.DisplayVisualService
+import org.ewsk.spectrummobs.mob.MobMovementService
 import org.ewsk.spectrummobs.mob.MobIdentity
 import org.ewsk.spectrummobs.mob.MobSpawnResult
 import org.ewsk.spectrummobs.mob.MobService
@@ -144,6 +142,32 @@ class SummonLifecycleTest {
         assertEquals(1, service.targets(f.owner, tag = "core").size)
         assertEquals(2, service.targets(otherOwner, third).size)
         assertFalse(service.defeated(f.owner, first))
+    }
+
+    @Test
+    fun externallyManagedOwnerRetainsItsSummonTreeUntilReleased() = withWorld { f ->
+        val service = SummonService(f::spawn, f::resolve, f::owned)
+        MobIdentity.setExternallyManaged(f.owner, true)
+        val result = service.summon(f.context(), f.owner, "minion", f.owner.location, 1, null, 0)
+        val summon = service.targets(f.owner, result).single()
+        val nestedSummon = f.entity().also { MobIdentity.markSummonOwner(it, summon.uniqueId) }
+
+        assertTrue(MobIdentity.isLifecycleRetained(summon, f::resolve))
+        assertTrue(MobIdentity.isLifecycleRetained(nestedSummon, f::resolve))
+
+        f.owner.remove()
+        service.tick(1)
+        service.cleanupWorld(f.world.uid)
+
+        assertTrue(summon.isValid)
+        assertTrue(service.targets(f.owner, result).contains(summon))
+
+        MobIdentity.setExternallyManaged(f.owner, false)
+        assertFalse(MobIdentity.isLifecycleRetained(summon, f::resolve))
+        assertFalse(MobIdentity.isLifecycleRetained(nestedSummon, f::resolve))
+
+        service.cleanup(f.owner, result)
+        assertFalse(summon.isValid)
     }
 
     @Test
@@ -315,32 +339,69 @@ class SummonLifecycleTest {
     }
 
     @Test
-    fun displayAttachmentsAreRemovedOnDeathWorldUnloadAndOrphanScan() = withWorld { f ->
-        val created = mutableListOf<TextDisplay>()
-        val firstDisplay = f.textDisplay()
-        `when`(f.world.spawn(any(Location::class.java), eq(TextDisplay::class.java))).thenAnswer {
-            (if (created.isEmpty()) firstDisplay else f.textDisplay()).also(created::add)
+    fun summonUsesExactPositionUnlessMultipleMembersRequestARing() = withWorld { f ->
+        val locations = mutableListOf<Location>()
+        val at = Location(f.world, 8.25, 72.5, -4.75)
+        `when`(f.owner.location).thenReturn(at)
+        f.runtime("""
+            mechanic.mob.summon("spectrum:minion", caster.position)
+            mechanic.mob.summon("spectrum:minion", caster.position, ringRadius = 4)
+            mechanic.mob.summon("spectrum:minion", caster.position, 2)
+            mechanic.mob.summon("spectrum:minion", caster.position, 4, ringRadius = 3)
+        """.trimIndent(), spawn = { request -> locations += request.location.clone(); f.spawn(request) }) { runtime ->
+            runtime.cast("spectrum:test", f.owner)
+            assertTrue(runtime.tick(1).none { it is RuntimeEvent.Failed })
+            assertEquals(8, locations.size)
+            assertTrue(locations.take(4).all { it == at })
+            val offsets = listOf(3 to 0, 0 to 3, -3 to 0, 0 to -3)
+            locations.drop(4).zip(offsets).forEach { (point, offset) ->
+                assertEquals(at.x + offset.first, point.x, 1e-9)
+                assertEquals(at.z + offset.second, point.z, 1e-9)
+                assertEquals(at.y, point.y)
+            }
         }
-        val visual = DisplayVisualService()
-        val model = MobModel("display", "orbit", mapOf("count" to "3"))
-        val definition = MobDefinition(ResourceId.parse("spectrum:boss")!!, "VEX", model = model)
-        visual.attach(MobSpawnContext(f.owner, definition), model)
-        assertEquals(4, created.size)
-        created.forEach { verify(it).setPersistent(false) }
-        `when`(f.owner.isDead).thenReturn(true)
-        visual.tick(1)
-        assertTrue(created.none { it.isValid })
+        for (radius in listOf("-1", "129")) {
+            f.runtime("""mechanic.mob.summon("spectrum:minion", caster.position, ringRadius = $radius, ignoreRejected = true)""",
+                spawn = { error("Invalid radius reached spawn") }) { runtime ->
+                runtime.cast("spectrum:test", f.owner)
+                assertContains(runtime.tick(1).filterIsInstance<RuntimeEvent.Failed>().single().message, "ringRadius")
+            }
+        }
+    }
 
-        `when`(f.owner.isDead).thenReturn(false)
-        visual.attach(MobSpawnContext(f.owner, definition), model)
-        visual.detachWorld(f.world.uid)
-        assertTrue(created.none { it.isValid })
-
-        val orphan = f.textDisplay()
-        orphan.persistentDataContainer.set(NamespacedKey("spectrummobs", "visual_owner"),
-            PersistentDataType.STRING, UUID.randomUUID().toString())
-        visual.cleanupOrphans(listOf(orphan))
-        assertFalse(orphan.isValid)
+    @Test
+    fun hoverHoldsPositionAndOnlyControllersThatRequestItTakeOverAi() = withWorld { f ->
+        val directory = Files.createTempDirectory("spectrum-movement-").toFile()
+        try {
+            directory.resolve("test.yml").writeText("test")
+            var config = mapOf<String, Any>("controller" to "patrol", "options" to mapOf("route" to "west"))
+            val repo = MobConfigRepository(directory, fileReader = {
+                mapOf("schema-version" to 1, "id" to "spectrum:test", "type" to "VEX", "movement" to config)
+            })
+            val mob = f.mob()
+            `when`(mob.location).thenReturn(Location(f.world, 8.0, 67.0, 0.0))
+            `when`(mob.isAware).thenReturn(true)
+            MobIdentity.mark(mob, "spectrum:test", UUID.randomUUID())
+            val movement = MobMovementService(repo) { f.owner }
+            var route: String? = null
+            movement.registerController("patrol") { _, definition, _, _ -> route = definition.movement?.options?.get("route") }
+            assertIs<MobConfigReloadResult.Success>(repo.reload())
+            movement.register(mob)
+            movement.tick(1)
+            assertEquals("west", route)
+            verify(mob, never()).setAware(anyBoolean())
+            config = mapOf("controller" to "hover")
+            assertIs<MobConfigReloadResult.Success>(repo.reload())
+            movement.tick(5)
+            movement.tick(30)
+            verify(mob).setAware(false)
+            verify(mob, times(2)).setVelocity(Vector())
+            config = mapOf("controller" to "patrol")
+            assertIs<MobConfigReloadResult.Success>(repo.reload())
+            movement.tick(31)
+            movement.unregister(mob)
+            verify(mob).setAware(true)
+        } finally { directory.deleteRecursively() }
     }
 
     @Test
@@ -453,7 +514,7 @@ class SummonLifecycleTest {
         }
 
         fun entity(): Entity = initialize(mock(Entity::class.java))
-        fun textDisplay(): TextDisplay = initialize(mock(TextDisplay::class.java))
+        fun mob(): Mob = initialize(mock(Mob::class.java))
         fun player(): Player = initialize(mock(Player::class.java)).also {
             `when`(it.isOnline).thenReturn(true)
             `when`(it.health).thenReturn(20.0)
@@ -473,6 +534,8 @@ class SummonLifecycleTest {
                 .`when`(pdc).set(any(NamespacedKey::class.java), eq(PersistentDataType.STRING), anyString())
             doAnswer { values[it.getArgument(0)] = it.getArgument<Byte>(2); null }
                 .`when`(pdc).set(any(NamespacedKey::class.java), eq(PersistentDataType.BYTE), anyByte())
+            doAnswer { values.remove(it.getArgument<NamespacedKey>(0)); null }
+                .`when`(pdc).remove(any(NamespacedKey::class.java))
             var valid = true
             `when`(entity.uniqueId).thenReturn(id)
             `when`(entity.world).thenReturn(world)
@@ -512,7 +575,7 @@ class SummonLifecycleTest {
         ) {
             val directory = Files.createTempDirectory("spectrum-summon-lifecycle-").toFile()
             try {
-                val text = resource?.let { javaClass.getResource("/skills/spectrum/$it.sms")!!.readText() }
+                val text = resource?.let { javaClass.getResource("/examples/manuscript/skills/spectrum/$it.sms")!!.readText() }
                     ?: "skill test {\n$body\n}"
                 directory.resolve("test.sms").writeText(text)
                 extraSkills.forEach { (id, source) -> directory.resolve("$id.sms").writeText(source) }

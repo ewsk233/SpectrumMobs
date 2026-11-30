@@ -1,0 +1,6 @@
+skill smith_stand_down {
+    group = "smith_fire"
+    concurrency = "replace"
+    mechanic.arsenal.stop_fire()
+    mechanic.arsenal.aim(false)
+}

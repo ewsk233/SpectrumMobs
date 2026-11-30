@@ -1,0 +1,5 @@
+skill issue_sidearm(gun: String, reserve: Number, bullet_tier: Number = 1) {
+    if (mechanic.arsenal.equip(gun, reserve)) {
+        mechanic.arsenal.ammo_tier(bullet_tier)
+    }
+}

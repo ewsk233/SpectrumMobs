@@ -5,6 +5,7 @@ import org.bukkit.boss.BarColor
 import org.bukkit.boss.BarStyle
 import org.bukkit.boss.BossBar
 import org.bukkit.ChatColor
+import org.bukkit.GameMode
 import org.bukkit.Location
 import org.bukkit.Particle
 import org.bukkit.Sound
@@ -30,12 +31,16 @@ import org.ewsk.spectrummobs.script.RuntimeValue
 import org.ewsk.spectrummobs.script.SkillScheduler
 import org.ewsk.spectrummobs.script.SkillStartResult
 import org.ewsk.spectrummobs.script.RuntimeContext
+import org.ewsk.spectrummobs.script.RuntimeActionRegistry
+import org.ewsk.spectrummobs.script.TypedSkill
+import org.ewsk.spectrummobs.script.TypedRuleFunction
 import org.ewsk.spectrummobs.script.SkillExecutionInfo
 import org.ewsk.spectrummobs.mob.MobIdentity
 import org.ewsk.spectrummobs.core.ConfigurationDiagnostic
 import org.ewsk.spectrummobs.core.DiagnosticLevel
 import org.ewsk.spectrummobs.core.MobDefinition
 import org.ewsk.spectrummobs.skill.SkillFileRepository
+import org.ewsk.spectrummobs.spawner.SpawnerGround
 import org.ewsk.spectrummobs.skill.SkillReloadResult
 import org.ewsk.spectrummobs.i18n.SpectrumMobsI18n
 import kotlin.math.cos
@@ -88,17 +93,25 @@ class SkillRuntimeService(
     private val bossbars = linkedMapOf<BossBarKey, ActiveBossBar>()
     val summons = SummonService(summonMob)
     private val temporaryTags = TemporaryTagService()
+    private var baseApi = createActions()
+    internal var externalBindings: (ScriptApiBindings) -> ScriptApiBindings = { it }
     @Volatile
-    var scriptApi: ScriptApiBindings = createActions()
+    var scriptApi: ScriptApiBindings = baseApi
         private set
     private val actions get() = scriptApi.actions
+    internal var onSignal: (RuntimeContext, Entity, String, Entity) -> Boolean = { _, _, _, _ -> false }
 
-    fun reload(): SkillReloadResult = repository.reload(scriptApi.signatures)
+    fun reload(): SkillReloadResult {
+        val next = externalBindings(baseApi)
+        return repository.reload(next.signatures).also { if (it is SkillReloadResult.Success) scriptApi = next }
+    }
 
     /** 只能追加 API；已开始的技能继续持有原来的不可变绑定快照。 */
     fun registerApi(configure: ScriptApiBindings.Builder.() -> Unit) {
         check(Bukkit.isPrimaryThread()) { "Script API registration must run on the server thread" }
-        scriptApi = scriptApi.toBuilder().apply(configure).build()
+        val next = baseApi.toBuilder().apply(configure).build()
+        scriptApi = externalBindings(next)
+        baseApi = next
     }
 
     fun skillIds(): List<String> = repository.current().skills.keys.map { it.toString() }.sorted()
@@ -111,9 +124,18 @@ class SkillRuntimeService(
         parent: RuntimeContext? = null,
         linkedToParent: Boolean = true
     ): SkillCastResult {
-        val skill = repository.current().find(id) ?: return SkillCastResult.Missing(id).also {
+        val snapshot = repository.current()
+        val skill = snapshot.find(id) ?: return SkillCastResult.Missing(id).also {
             traceCast(id, caster, it)
         }
+        return castResolved(skill, caster, variables, arguments, parent, linkedToParent, actions,
+            snapshot.rulesBySkill[ResourceId.parse(id)].orEmpty())
+    }
+
+    private fun castResolved(
+        skill: TypedSkill, caster: Entity, variables: Map<String, RuntimeValue>, arguments: Map<String, RuntimeValue>,
+        parent: RuntimeContext?, linkedToParent: Boolean, bindings: RuntimeActionRegistry, rules: Map<String, TypedRuleFunction>
+    ): SkillCastResult {
         val contextVariables = variables.toMutableMap()
         contextVariables["caster"] = toRuntimeEntity(caster)
         if ("phase" !in contextVariables) contextVariables["phase"] = RuntimeValue.TextValue(MobIdentity.phaseId(caster) ?: "default")
@@ -121,18 +143,18 @@ class SkillRuntimeService(
             skill = skill,
             casterKey = caster.uniqueId.toString(),
             variables = contextVariables,
-            actions = actions,
+            actions = bindings,
             worldKey = caster.world?.uid?.toString(),
             entityResolver = RuntimeEntityResolver(::resolveRuntimeEntity),
             arguments = arguments,
-            ruleFunctions = ResourceId.parse(id)?.let { repository.current().rulesBySkill[it] }.orEmpty(),
+            ruleFunctions = rules,
             parent = parent,
             linkedToParent = linkedToParent
         )) {
             is SkillStartResult.Started -> SkillCastResult.Started(result.execution.id.toString())
             is SkillStartResult.Rejected -> SkillCastResult.Rejected(result.reason, result.code)
         }
-        traceCast(id, caster, result)
+        traceCast(skill.id, caster, result)
         return result
     }
 
@@ -142,13 +164,13 @@ class SkillRuntimeService(
             val entity = value.origin as? Entity ?: return@forEach
             if (entity.isDead && lifecyclePolicy.cancelOnCasterDeath) {
                 cancelByCaster(entity, "Caster died")
-            } else if (!entity.isValid && lifecyclePolicy.cancelOnCasterDespawn) {
+            } else if (!entity.isValid && lifecyclePolicy.cancelOnCasterDespawn && !MobIdentity.isLifecycleRetained(entity)) {
                 cancelByCaster(entity, "Caster removed from the world")
             }
         }
         summons.tick(tick)
         temporaryTags.tick(tick)
-        val events = scheduler.tick(tick)
+        val events = scheduler.tick(tick) { projectileService.tick(tick) }
         cleanupBossbars(tick)
         if (traceSkills) {
             events.forEach { event ->
@@ -167,8 +189,15 @@ class SkillRuntimeService(
     fun cancelByCaster(caster: Entity, reason: String): Int =
         scheduler.cancelByCaster(caster.uniqueId.toString(), reason).size
 
+    fun interruptSkills(caster: Entity) {
+        scheduler.interruptByCaster(caster.uniqueId.toString(), "Caster interrupted")
+    }
+
     fun cancelByWorld(worldKey: String, reason: String): Int =
-        scheduler.cancelByWorld(worldKey, reason).size
+        scheduler.cancelByWorld(worldKey, reason) { caster ->
+            val id = runCatching { java.util.UUID.fromString(caster) }.getOrNull() ?: return@cancelByWorld false
+            org.bukkit.Bukkit.getEntity(id)?.let(MobIdentity::isLifecycleRetained) == true
+        }.size
 
     fun cancelAll(reason: String): Int = scheduler.cancelAll(reason).size
 
@@ -353,6 +382,18 @@ class SkillRuntimeService(
     private fun createActions(): ScriptApiBindings = ScriptApiBindings.Builder()
         .apply { StandardScriptActions.bind(this) }
         .bind("targeter.players.within") { context, arguments -> nearbyEntities(context, arguments, playersOnly = true) }
+        .bind("targeter.players.nearestCombat") { context, arguments ->
+            nearbyEntities(context, arguments, playersOnly = true, combatOnly = true).values.firstOrNull() ?: RuntimeValue.NullValue
+        }
+        .bind("condition.isCombatPlayer") { context, arguments ->
+            RuntimeValue.BooleanValue(isCombatPlayer(context.resolveEntity(argument(arguments, "entity", 0))?.origin as? Entity))
+        }
+        .bind("mechanic.entity.blink") { context, arguments ->
+            val caster = context.resolveEntity(context.caster)?.origin as? Entity
+            val target = context.resolveEntity(argument(arguments, "target", 0))?.origin as? Entity
+            RuntimeValue.BooleanValue(caster != null && target != null && SpawnerGround.blink(
+                caster, target, argument(arguments, "distance", 1).asNumber()))
+        }
         .bind("targeter.entities.within") { context, arguments -> nearbyEntities(context, arguments) }
         .bind("targeter.entities.nearest") { context, arguments ->
             (nearbyEntities(context, arguments, excludeCaster = true) as RuntimeValue.ListValue).values.firstOrNull() ?: RuntimeValue.NullValue
@@ -409,6 +450,7 @@ class SkillRuntimeService(
                 lifetimeTicks = argument(arguments, "lifetime", 5).asDurationTicks(),
                 hitRadius = argument(arguments, "hitRadius", 6).asNumber(),
                 placeOnHit = optionalArgument(arguments, "placeOnHit", 7)?.asBoolean() ?: false,
+                onHit = impactHandler(context, owner, optionalArgument(arguments, "onHit", 8)),
                 currentTick = context.currentTick,
                 executionId = context.executionId,
                 onRemoved = { id -> context.effects.release(context.executionId, "projectile:$id") }
@@ -427,6 +469,7 @@ class SkillRuntimeService(
                 lifetimeTicks = argument(arguments, "lifetime", 3).asDurationTicks(),
                 hitRadius = argument(arguments, "hitRadius", 4).asNumber(),
                 placeOnHit = optionalArgument(arguments, "placeOnHit", 5)?.asBoolean() ?: false,
+                onHit = impactHandler(context, owner, optionalArgument(arguments, "onHit", 6)),
                 currentTick = context.currentTick,
                 executionId = context.executionId,
                 onRemoved = { id -> context.effects.release(context.executionId, "projectile:$id") }
@@ -448,6 +491,7 @@ class SkillRuntimeService(
                 lifetimeTicks = argument(arguments, "lifetime", 5).asDurationTicks(),
                 hitRadius = argument(arguments, "hitRadius", 6).asNumber(),
                 placeOnHit = optionalArgument(arguments, "placeOnHit", 7)?.asBoolean() ?: false,
+                onHit = impactHandler(context, owner, optionalArgument(arguments, "onHit", 8)),
                 currentTick = context.currentTick,
                 executionId = context.executionId,
                 onRemoved = { id -> context.effects.release(context.executionId, "projectile:$id") }
@@ -469,7 +513,8 @@ class SkillRuntimeService(
             val world = center.world?.let(Bukkit::getWorld)
                 ?: throw IllegalStateException("World not found: ${center.world}")
             val result = summons.summon(context, owner, id, Location(world, center.x, center.y, center.z),
-                count.toInt(), tag, optionalArgument(arguments, "lifetime", 5)?.asDurationTicks() ?: 0L)
+                count.toInt(), tag, optionalArgument(arguments, "lifetime", 5)?.asDurationTicks() ?: 0L,
+                optionalArgument(arguments, "ringRadius", 6)?.asNumber() ?: 0.0)
             if (traceSkills) {
                 SpectrumMobsI18n.log("debug-summon-result", context.executionId, result.id, id,
                     result.code.key, result.count, result.requested, result.reason)
@@ -621,6 +666,23 @@ class SkillRuntimeService(
             entity.velocity = Vector(x, y, z)
             RuntimeValue.UnitValue
         }
+        .bind("mechanic.skills.signal") { context, arguments ->
+            val receiver = context.resolveEntity(argument(arguments, "receiver", 0))?.origin as? Entity
+            val target = context.resolveEntity(argument(arguments, "target", 2))?.origin as? Entity
+            val name = argument(arguments, "name", 1).asText()
+            require(name.matches(Regex("[a-z0-9_-]{1,64}"))) { "Invalid signal name: $name" }
+            RuntimeValue.BooleanValue(receiver != null && target != null && receiver.world === target.world && onSignal(context, receiver, name, target))
+        }
+        .bind("mechanic.entity.rename") { _, arguments ->
+            argument(arguments, "entity", 0).asEntity().customName = legacy(argument(arguments, "name", 1).asText())
+            RuntimeValue.UnitValue
+        }
+        .bind("mechanic.entity.swing") { _, arguments ->
+            (argument(arguments, "entity", 0).asEntity() as? LivingEntity)?.let {
+                if (argument(arguments, "offhand", 1).asBoolean()) it.swingOffHand() else it.swingMainHand()
+            }
+            RuntimeValue.UnitValue
+        }
         .bind("mechanic.entity.remove") { _, arguments ->
             val entity = argument(arguments, "entity", 0).asEntity()
             summons.onRemoved(entity)
@@ -742,7 +804,9 @@ class SkillRuntimeService(
             val sound = argument(arguments, "sound", 1).asSound()
             val volume = argument(arguments, "volume", 2).asNumber().coerceAtLeast(0.0).toFloat()
             val pitch = argument(arguments, "pitch", 3).asNumber().coerceIn(0.0, 2.0).toFloat()
-            player.playSound(player.location, sound, volume, pitch)
+            val point = optionalArgument(arguments, "at", 4)?.asPosition()
+            if (point == null) player.playSound(player.location, sound, volume, pitch)
+            else if (point.world == player.world.name) player.playSound(Location(player.world, point.x, point.y, point.z), sound, volume, pitch)
             RuntimeValue.UnitValue
         }
         .bind("random.chance") { _, arguments ->
@@ -837,6 +901,26 @@ class SkillRuntimeService(
         .apply(extendApi)
         .build()
 
+    private fun impactHandler(parent: RuntimeContext, owner: Entity, value: RuntimeValue?): ((ProjectileImpact) -> Unit)? {
+        val id = value?.asText() ?: return null
+        val snapshot = repository.current()
+        val skill = requireNotNull(snapshot.find(id)) { "Projectile onHit skill not found [missing_definition]: $id" }
+        val required = skill.parameters.firstOrNull { it.defaultValue == null }
+        require(required == null) { "Projectile onHit skill $id requires argument '${required?.name}'" }
+        val rules = snapshot.rulesBySkill[ResourceId.parse(id)].orEmpty()
+        val bindings = actions
+        return impact@{ hit ->
+            if (!scheduler.acceptsChildren(parent) || !isAvailable(owner) || owner.world.name != hit.position.world) return@impact
+            val event = RuntimeValue.EventValue("projectile_hit", attacker = toRuntimeEntity(owner), cause = "PROJECTILE",
+                hitType = if (hit.entity == null) "block" else "entity", hitPosition = hit.position)
+            val variables = mapOf("event" to event, "target" to (hit.entity?.let(::toRuntimeEntity) ?: RuntimeValue.NullValue))
+            val result = castResolved(skill, owner, variables, emptyMap(), parent, true, bindings, rules)
+            if (result is SkillCastResult.Rejected && !result.code.expectedRejection) {
+                throw IllegalStateException("Projectile onHit skill $id rejected [${result.code.key}]: ${result.reason}")
+            }
+        }
+    }
+
     private fun argument(arguments: List<RuntimeArgument>, name: String, index: Int): RuntimeValue =
         arguments.firstOrNull { it.name == name }?.value ?: arguments.filter { it.name == null }.getOrNull(index)?.value
             ?: throw IllegalArgumentException("Missing runtime argument: $name")
@@ -849,8 +933,9 @@ class SkillRuntimeService(
         context: org.ewsk.spectrummobs.script.RuntimeContext,
         arguments: List<RuntimeArgument>,
         playersOnly: Boolean = false,
-        excludeCaster: Boolean = false
-    ): RuntimeValue {
+        excludeCaster: Boolean = false,
+        combatOnly: Boolean = false
+    ): RuntimeValue.ListValue {
         val center = argument(arguments, "center", 0).asPosition()
         val radius = argument(arguments, "radius", 1).asNumber()
         require(radius.isFinite() && radius >= 0.0) { "Target query radius must be finite and non-negative" }
@@ -859,6 +944,7 @@ class SkillRuntimeService(
         val origin = Location(world, center.x, center.y, center.z)
         val candidates = world.getNearbyEntities(origin, radius, radius, radius).asSequence()
             .filter { isAvailable(it) && (!playersOnly || it is Player) }
+            .filter { !combatOnly || isCombatPlayer(it) }
             .filter { !excludeCaster || it.uniqueId.toString() != context.casterKey }
             .map(::toRuntimeEntity)
         return RuntimeValue.ListValue(RuntimeTargeting.within(candidates, center, radius, context.maxQueryTargets))
@@ -891,6 +977,9 @@ class SkillRuntimeService(
     }
 
     private fun isAvailable(entity: Entity): Boolean = entity.isValid && !entity.isDead && (entity !is Player || entity.isOnline)
+
+    private fun isCombatPlayer(entity: Entity?) =
+        entity is Player && (entity.gameMode == GameMode.SURVIVAL || entity.gameMode == GameMode.ADVENTURE)
 
     private fun resolveRuntimeEntity(value: RuntimeValue.EntityValue): RuntimeValue.EntityValue? {
         val entity = value.origin as? Entity ?: return null

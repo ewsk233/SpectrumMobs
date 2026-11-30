@@ -1,0 +1,16 @@
+schema-version: 1
+id: spectrum:forge_boss
+mode: fixed
+mob: spectrum:ember_guardian
+scope:
+  world: world_survival
+placement:
+  center: { x: 120.5, y: 64, z: -79.5 }
+  radius: 3
+  activation-radius: 40
+  terrain: ground
+schedule:
+  respawn-delay: 5m
+  amount: 1
+limits:
+  max-alive: 1

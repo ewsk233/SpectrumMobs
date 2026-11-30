@@ -1,0 +1,20 @@
+schema-version: 1
+id: spectrum:mine_guardians
+mode: around-players
+mob: spectrum:ember_guardian
+scope:
+  world: world_survival
+  region:
+    type: cuboid
+    min: { x: 100, y: -40, z: 200 }
+    max: { x: 260, y: 48, z: 380 }
+placement:
+  min-distance: 12
+  max-distance: 24
+  terrain: ground
+schedule:
+  interval: 20s
+  amount: 1
+limits:
+  max-alive: 8
+  nearby: { radius: 32, max-alive: 2 }

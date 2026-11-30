@@ -40,7 +40,3 @@ drops:
   - material: DIAMOND
     amount: 2
     chance: 0.35
-
-model:
-  provider: modelengine
-  id: ember_guardian

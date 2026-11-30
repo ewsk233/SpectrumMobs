@@ -53,6 +53,10 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
     )
 
     fun currentTick(): Long = currentTick
+    /** 程序完成后仍可由持有的效果启动子技能；取消或失败的作用域不能复活。 */
+    fun acceptsChildren(parent: RuntimeContext): Boolean = scopes[parent.executionId]?.let {
+        it.context === parent && (it.terminalState == null || it.terminalState == ExecutionState.COMPLETED)
+    } == true
     fun activeExecutions(): List<SkillExecution> = executions.values.toList()
     fun casterReferences(): List<RuntimeValue.EntityValue> =
         scopes.values.mapNotNull { it.context.caster as? RuntimeValue.EntityValue }.distinctBy { it.id }
@@ -79,7 +83,7 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         linkedToParent: Boolean = true,
         ruleFunctions: Map<String, TypedRuleFunction> = emptyMap()
     ): SkillStartResult {
-        if (parent != null && executions[parent.executionId]?.context !== parent) {
+        if (parent != null && !acceptsChildren(parent)) {
             return SkillStartResult.Rejected("Parent skill execution is no longer active", OperationCode.PARENT_INACTIVE)
         }
         val depth = (parent?.skillDepth ?: 0) + 1
@@ -124,7 +128,7 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
             }
             if (replaced.isNotEmpty()) cancelScopes(replaced, "Replaced by skill ${skill.id}")
             // 替换过程可能触发平台回调，再次确认父实例仍然可用。
-            if (parent != null && linkedToParent && executions[parent.executionId]?.context !== parent) {
+            if (parent != null && linkedToParent && !acceptsChildren(parent)) {
                 return SkillStartResult.Rejected("Parent skill execution was cancelled during replacement", OperationCode.PARENT_INACTIVE)
             }
             val execution = SkillExecution(id, skill, context, limits)
@@ -138,9 +142,10 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         }
     }
 
-    fun tick(tick: Long = currentTick + 1): List<RuntimeEvent> {
+    fun tick(tick: Long = currentTick + 1, beforeResume: () -> Unit = {}): List<RuntimeEvent> {
         require(tick >= currentTick) { "Runtime tick cannot move backwards" }
         currentTick = tick
+        beforeResume()
         val events = mutableListOf<RuntimeEvent>()
         events += drainEvents()
         executions.values.toList().forEach { execution ->
@@ -189,9 +194,13 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         return cancelScopes(linkedSubtree(ids), "Phase changed from $previousPhase")
     }
 
-    fun cancelByCaster(casterKey: String, reason: String = "Caster lifecycle ended"): List<UUID> {
+    fun interruptByCaster(casterKey: String, reason: String): List<UUID> {
         val ids = scopes.values.filter { it.context.casterKey == casterKey }.map { it.id }
-        val cancelled = cancelScopes(linkedSubtree(ids), reason, forceCleanup = true)
+        return cancelScopes(linkedSubtree(ids), reason, forceCleanup = true)
+    }
+
+    fun cancelByCaster(casterKey: String, reason: String = "Caster lifecycle ended"): List<UUID> {
+        val cancelled = interruptByCaster(casterKey, reason)
         states.remove(casterKey)
         targetStates.remove(casterKey)
         stateWorlds.remove(casterKey)
@@ -199,10 +208,10 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         return cancelled
     }
 
-    fun cancelByWorld(worldKey: String, reason: String = "World unloaded"): List<UUID> {
-        val ids = scopes.values.filter { it.context.worldKey == worldKey }.map { it.id }
+    fun cancelByWorld(worldKey: String, reason: String = "World unloaded", preserveCaster: (String) -> Boolean = { false }): List<UUID> {
+        val ids = scopes.values.filter { it.context.worldKey == worldKey && !preserveCaster(it.context.casterKey) }.map { it.id }
         val cancelled = cancelScopes(linkedSubtree(ids), reason, forceCleanup = true)
-        stateWorlds.filterValues { it == worldKey }.keys.toList().forEach { caster ->
+        stateWorlds.filter { it.value == worldKey && !preserveCaster(it.key) }.keys.toList().forEach { caster ->
             states.remove(caster)
             stateWorlds.remove(caster)
             cooldowns.keys.removeAll { it.casterKey == caster }

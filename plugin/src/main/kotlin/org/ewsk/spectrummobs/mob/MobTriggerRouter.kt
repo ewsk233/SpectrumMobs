@@ -13,6 +13,24 @@ class MobTriggerRouter(
     private val runtime: SkillRuntimeService,
     private val traceSkills: Boolean = false
 ) {
+    internal fun signal(parent: org.ewsk.spectrummobs.script.RuntimeContext, receiver: Entity, name: String, target: Entity): Boolean {
+        val id = MobIdentity.definitionId(receiver) ?: return false
+        val definition = repository.current().find(id) ?: return false
+        val key = "signal_$name"
+        val handlers = definition.events[key] ?: return false
+        val bindings = definition.eventArguments[key].orEmpty()
+        val context = MobTriggerContext(key, target = runtime.runtimeEntity(target), phase = MobIdentity.phaseId(receiver)).variables()
+        var started = false
+        handlers.forEachIndexed { index, handler ->
+            val args = bindings.getOrNull(index).orEmpty().mapValues { toRuntimeValue(it.value) }
+            when (val result = runtime.cast(handler.toString(), receiver, context, args, parent = parent)) {
+                is SkillCastResult.Started -> started = true
+                is SkillCastResult.Missing -> error("Missing signal handler ${result.id}")
+                is SkillCastResult.Rejected -> if (!result.code.expectedRejection) error("Signal $name: ${result.reason}")
+            }
+        }
+        return started
+    }
     fun trigger(
         eventName: String,
         caster: Entity,

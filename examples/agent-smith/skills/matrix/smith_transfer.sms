@@ -1,0 +1,40 @@
+skill smith_transfer(final_call: Boolean, interrupt_damage: Number = 12) {
+    group = "smith_channel"
+    concurrency = "replace"
+    for receiver in targeter.random(targeter.encounters.members(), 1) {
+        if (mechanic.encounters.channel(receiver)) {
+            mechanic.entity.swing(receiver, true)
+            for p in targeter.encounters.players() {
+                mechanic.sound.play(p, "block.bell.use", 1, 0.7, receiver.position)
+                mechanic.actionbar.show(p, "&2[接管] &f沿上升的绿色代码寻找接收者。")
+            }
+            state.set("channel_height", 0.15)
+            repeat 25 {
+                if (condition.encounters.intact(interrupt_damage)) {
+                    mechanic.entity.potion(receiver, "GLOWING", 3t, 0)
+                    mechanic.particles.circle(position.offset(receiver.position, 0, state.get("channel_height"), 0), COMPOSTER, 0.35, 6)
+                    state.set("channel_height", state.get("channel_height") + 0.08)
+                    wait 2t
+                }
+            }
+            if (mechanic.encounters.transfer(interrupt_damage)) {
+                if (final_call) {
+                    mechanic.entity.addTag(caster, "matrix.smith.final_resolved")
+                    for p in targeter.encounters.players() { mechanic.message.send(p, "&2[接管完成] &f「最后一次，安德森先生。」") }
+                    mechanic.skills.cast("matrix:smith_volley", caster, caster, final_wave = true)
+                } else { mechanic.encounters.hold(20t) }
+                return
+            }
+        }
+    }
+    mechanic.encounters.clear_channel()
+    mechanic.encounters.hold(60t)
+    for p in targeter.encounters.players() {
+        mechanic.sound.play(p, "block.glass.break", 0.8, 1.2)
+        mechanic.actionbar.show(p, "&a[信号中断] &f本体失衡，立即反击！")
+    }
+    if (final_call) {
+        mechanic.entity.addTag(caster, "matrix.smith.final_resolved")
+        mechanic.encounters.clear_members()
+    }
+}

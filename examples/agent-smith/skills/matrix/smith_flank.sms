@@ -1,0 +1,20 @@
+skill smith_flank(victim: Player) {
+    group = "smith_flank"
+    concurrency = "reject"
+    let corner = victim.position
+    mechanic.sound.play(victim, "block.stone.step", 1, 0.7, corner)
+    wait 4t
+    if (!condition.encounters.participant(victim)) { return }
+    mechanic.sound.play(victim, "block.stone.step", 1, 0.7, corner)
+    mechanic.particles.line(corner, position.offset(corner, 0, 1.7, 0), COMPOSTER, 0.13)
+    mechanic.actionbar.show(victim, "&2[似曾相识] &7同一串脚步响了两遍。")
+    wait 12t
+    if (condition.encounters.can_attack(victim)) {
+        if (mechanic.arsenal.blink_to_point(victim, corner, 6) && mechanic.arsenal.lock_point(victim, corner, 0)) {
+            mechanic.arsenal.aim(true)
+            wait 10t
+            if (condition.encounters.can_attack(victim)) { mechanic.arsenal.auto_fire_locked(victim, 4t) }
+            mechanic.arsenal.aim(false)
+        }
+    }
+}

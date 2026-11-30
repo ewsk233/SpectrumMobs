@@ -5,11 +5,14 @@
 ```text
 config.yml
 mobs/*.yml
+spawners/**/*.yml
 skills/**/*.sms
 lang/*.yml
 ```
 
 掉落、Boss 阶段和模型绑定使用怪物文件中的声明字段；复杂行为仍然写在 `.sms` 技能中。
+
+每份刷怪规则文件只引用一个怪物 ID，自行声明世界、范围、时间和容量。新安装默认不自动刷怪。字段、可选示例和持久化规则见[刷怪规则](SPAWNER_SPEC.md)。
 
 命令白名单示例：
 
@@ -122,7 +125,11 @@ model:
 - `commands.definitions` 是安全命令模板白名单。模板只能使用 `command.run(id, target)` 调用，并支持 `target`、`target.name`、`target.uuid`、`target.world`、`target.x`、`target.y` 和 `target.z` 占位符。
 - `events` 和 `intervals.skills` 既支持资源 ID 字符串，也支持 `skill` 与 `args` 对象；参数类型和默认值由对应 `.sms` 技能声明负责校验。
 - `behavior` 为每个受管实体绑定独立周期行为技能；`period` 使用 tick 时长，行为触发上下文的事件名为 `behavior`。
-- `movement` 为实体绑定通用移动控制器，例如 `controller: hover`，并可配置 `hover-height`、`target-distance`、`speed` 和 `update-period`。
+- `movement.controller` 选择移动控制器，`update-period` 是公共字段。内置 `hover` 使用 `hover-height`、`target-distance`、`speed` 保持目标相对高度和距离，不附加上下摆动。外部控制器可从 `movement.options` 读取自定义字符串参数。没有 `movement` 时保持原版移动。
 - `target-rules.threat` 接受返回 `Entity` 的只读 `fn`，函数参数为 `candidates: List<Entity>`，用于从威胁候选中选择目标。
 - `damage-rules.incoming/outgoing` 接受返回伤害倍率的只读 `fn`；掉落项的 `rule` 接受返回掉落概率倍率的只读 `fn`。规则资源 ID 必须指向 `namespace:module.function`，完整契约见 `docs/THREAT_BEHAVIOR_SPEC.md`。
 - 未知字段在严格模式下产生诊断信息。
+
+## 原生玩家皮肤
+
+Paper 支持 `MANNEQUIN` 的版本可以用 `type: MANNEQUIN` 定义人形怪，再设置 `model.provider: player-skin` 和 `model.id`。ID 填 `textures.minecraft.net/texture/` 后的纹理哈希。`model.options.variant` 可填 `classic` 或 `slim`。已有 Mojang 签名时可一起填写 `value` 和 `signature`，签名数据内的纹理须与 ID 一致。运行时直接使用配置中的纹理，无需按用户名联网查询。人形怪由技能控制移动与战斗，实际实体承载皮肤、装备和碰撞箱。完整配置见 `examples/matrix-agent/mobs/matrix_agent.yml`。

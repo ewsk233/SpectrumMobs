@@ -34,6 +34,10 @@ class SkillEffectOwnershipTest {
             val projectile = mock(FallingBlock::class.java)
             val id = UUID.randomUUID()
             `when`(projectile.uniqueId).thenReturn(id)
+            `when`(projectile.world).thenReturn(world)
+            `when`(projectile.isValid).thenReturn(true)
+            `when`(projectile.location).thenReturn(Location(world, 0.0, 64.0, 0.0))
+            `when`(projectile.teleport(any(Location::class.java))).thenReturn(true)
             `when`(projectile.persistentDataContainer).thenReturn(mock(PersistentDataContainer::class.java))
             `when`(server.getEntity(id)).thenReturn(projectile)
             spawned += projectile

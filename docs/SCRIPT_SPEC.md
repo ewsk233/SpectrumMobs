@@ -113,9 +113,11 @@ skill magma_bolt {
 
 `mechanic.projectile.forward` 使用施法者当前位置和视线方向发射，不需要 `target`，适合扇形前方或直线技能。
 
+三种发射方式都支持 `onHit = "namespace:skill"`。弹体首次碰撞后，子技能可根据 `event.hitType` 区分实体和方块，并用 `event.hitPosition` 定位实际接触点；用法见[脚本 API](SCRIPT_API.md)。
+
 `mechanic.bossbar.show` 的 `progress` 支持 `0.0..1.0` 数字或百分比值，例如 `caster.health.percent`；同一个执行实例内向同一玩家重复显示会更新原 Bar。不同实例拥有独立临时血条，可分别清理。
 
-`mechanic.mob.summon` 按资源 ID 生成受管怪物，在指定位置周围自动分散，并记录主人、批次和执行归属。YAML `summons.max-active` 限制主人同时拥有的数量；`count` 可选，单次最多 64 个。返回 `OperationResult`，通过 `result.count` 读取实际生成数量，`result.success` 判断完整成功。批次查询、击破判定、寿命与清理见 [召唤与临时资源规范](SUMMON_LIFECYCLE_SPEC.md)。
+`mechanic.mob.summon` 按资源 ID 在指定坐标生成受管怪物，记录主人、批次和执行归属。多只召唤默认使用同一点，需要圆形排列时显式传入 `ringRadius`。YAML `summons.max-active` 限制主人同时拥有的数量；`count` 可选，单次最多 64 个。返回 `OperationResult`，通过 `result.count` 读取实际生成数量，`result.success` 判断完整成功。批次查询、击破判定、寿命与清理见 [召唤与临时资源规范](SUMMON_LIFECYCLE_SPEC.md)。
 
 ## 语义约定
 

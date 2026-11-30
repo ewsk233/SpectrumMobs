@@ -25,6 +25,26 @@ object SpectrumMobsCommand {
         }
     }
     @CommandBody
+    val spawner = subCommand {
+        literal("list") {
+            execute<ProxyCommandSender> { sender, _, _ ->
+                val ids = SpectrumMobs.spawners.ids()
+                SpectrumMobsI18n.send(sender, "command-spawner-list", ids.joinToString(", ").ifEmpty { SpectrumMobsI18n.text(sender, "command-empty-list") })
+            }
+        }
+        literal("info") {
+            dynamic("id") {
+                suggestionUncheck<ProxyCommandSender> { _, _ -> SpectrumMobs.spawners.ids() }
+                execute<ProxyCommandSender> { sender, ctx, _ ->
+                    val info = SpectrumMobs.spawners.info(ctx["id"])
+                    if (info == null) SpectrumMobsI18n.send(sender, "error-spawner-missing", ctx["id"])
+                    else SpectrumMobsI18n.send(sender, "command-spawner-info", info.rule.id, info.rule.world, info.rule.mob,
+                        info.alive, info.rule.maxAlive, info.waiting, SpectrumMobsI18n.text(sender, "spawner-${info.status}", info.detail))
+                }
+            }
+        }
+    }
+    @CommandBody
     val skill = subCommand {
         literal("list"){
             execute<ProxyCommandSender> { sender, _, _ ->
@@ -156,6 +176,10 @@ object SpectrumMobsCommand {
             )
         }
         SpectrumMobsI18n.send(sender, "command-reload-success", mobMessage, skillMessage)
+        val spawners = SpectrumMobs.spawners
+        val result = spawners.reload(SpectrumMobs.mobConfigs.current())
+        SpectrumMobsI18n.send(sender, if (result.applied) "info-spawners-loaded" else "error-spawner-reload", spawners.ids().size)
+        result.diagnostics.forEach { SpectrumMobsI18n.sendConfigurationDiagnostic(sender, it) }
         when (mobResult) {
             is MobConfigReloadResult.Success -> mobResult.diagnostics
                 .forEach { SpectrumMobsI18n.sendConfigurationDiagnostic(sender, it) }
@@ -276,6 +300,7 @@ object SpectrumMobsCommand {
     }
 
     private fun cleanupKilledEntity(entity: org.bukkit.entity.Entity) {
+        SpectrumMobs.spawners.removed(entity)
         SpectrumMobs.mobIntervals.unregister(entity)
         SpectrumMobs.projectiles.removeByOwner(entity.uniqueId)
         SpectrumMobs.skillRuntime.cancelByCaster(entity, "Mob killed by command")

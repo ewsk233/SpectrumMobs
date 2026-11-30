@@ -27,7 +27,7 @@ class SummonService(
 ) {
     private enum class End { ACTIVE, DEATH, REMOVED }
     private class Batch(
-        val id: UUID, val owner: UUID, val execution: UUID, val world: UUID,
+        val id: UUID, val owner: UUID, val ownerEntity: Entity, val execution: UUID, val world: UUID,
         val requested: Int, val expires: Long?, val context: RuntimeContext
     ) {
         val members = linkedMapOf<UUID, End>()
@@ -41,13 +41,14 @@ class SummonService(
 
     fun summon(
         context: RuntimeContext, owner: Entity, id: String, center: Location,
-        count: Int, tag: String?, lifetime: Long
+        count: Int, tag: String?, lifetime: Long, ringRadius: Double = 0.0
     ): RuntimeValue.OperationResultValue {
         require(count in 1..64) { "Summon count must be an integer between 1 and 64" }
         require(lifetime >= 0) { "Summon lifetime must be non-negative" }
+        require(ringRadius in 0.0..128.0) { "Summon ringRadius must be between 0 and 128" }
         val world = center.world ?: throw IllegalArgumentException("Summon location has no world")
         val expires = if (lifetime == 0L) null else context.currentTick + lifetime.coerceAtMost(Long.MAX_VALUE - context.currentTick)
-        val batch = Batch(UUID.randomUUID(), owner.uniqueId, context.executionId, world.uid, count, expires, context)
+        val batch = Batch(UUID.randomUUID(), owner.uniqueId, owner, context.executionId, world.uid, count, expires, context)
         batches[batch.id] = batch
         context.effects.register(context.executionId, batch.key) { cleanupMembers(batch) }
         var code = OperationCode.SUCCESS
@@ -60,8 +61,11 @@ class SummonService(
                     reason = "Summon execution was cancelled during entity creation"
                     break
                 }
-                val angle = if (count == 1) 0.0 else Math.PI * 2 * index / count
-                val location = center.clone().add(cos(angle) * 1.5, 0.0, sin(angle) * 1.5)
+                val location = center.clone()
+                if (count > 1 && ringRadius > 0.0) {
+                    val angle = Math.PI * 2 * index / count
+                    location.add(cos(angle) * ringRadius, 0.0, sin(angle) * ringRadius)
+                }
                 when (val result = spawn(SummonRequest(owner, id, location, batch.id, context.executionId, tag))) {
                     is MobSpawnResult.Spawned -> {
                         val entity = result.entity
@@ -114,9 +118,11 @@ class SummonService(
     fun tick(tick: Long) {
         batches.values.toList().forEach { batch ->
             val owner = resolve(batch.owner)
-            if (owner == null || !owner.isValid || owner.isDead || (batch.expires != null && tick >= batch.expires)) {
+            val retainedOwner = MobIdentity.isLifecycleRetained(batch.ownerEntity, resolve)
+            if ((owner == null || !owner.isValid) && !retainedOwner || owner?.isDead == true ||
+                (batch.expires != null && tick >= batch.expires)) {
                 cleanup(batch)
-            } else {
+            } else if (!retainedOwner) {
                 batch.members.filterValues { it == End.ACTIVE }.keys.toList().forEach { id ->
                     val entity = resolve(id)
                     if (entity == null || !entity.isValid || entity.isDead || MobIdentity.isSummonCleanup(entity)) {
@@ -130,7 +136,8 @@ class SummonService(
     }
 
     fun cleanupWorld(world: UUID) = batches.values.filter { batch ->
-        batch.world == world || batch.members.filterValues { it == End.ACTIVE }.keys.any { resolve(it)?.world?.uid == world }
+        !MobIdentity.isLifecycleRetained(batch.ownerEntity, resolve) &&
+            (batch.world == world || batch.members.filterValues { it == End.ACTIVE }.keys.any { resolve(it)?.world?.uid == world })
     }.toList().forEach(::cleanup)
 
     /** 旧执行无法恢复；加载孤儿临时召唤物时按清理处理。 */

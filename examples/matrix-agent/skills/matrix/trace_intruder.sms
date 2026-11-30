@@ -1,0 +1,40 @@
+skill trace_intruder {
+    group = "agent_trace"
+    concurrency = "reject"
+    let victim = targeter.players.nearestCombat(caster.position, 28)
+    if (condition.isCombatPlayer(victim)) {
+        mechanic.arsenal.infinite_reserve(true)
+        mechanic.actionbar.show(victim, "&2[截获通话] &7“出口已记录。原地等候。”")
+        mechanic.sound.play(victim, "block.note_block.bit", 0.7, 0.65)
+        mechanic.arsenal.aim(true)
+        wait 18t
+        if (condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+            mechanic.arsenal.fire(victim)
+        }
+        mechanic.arsenal.aim(false)
+        wait 12t
+        if (condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+            mechanic.particles.circle(caster.position, SOUL, 0.8, 12)
+            mechanic.sound.play(victim, "entity.enderman.teleport", 0.65, 0.7)
+            wait 8t
+            if (condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+                let moved = mechanic.arsenal.blink_to_shot(victim, 7) || mechanic.arsenal.blink_to_nearby_shot(victim, 2)
+                if (moved) {
+                    mechanic.particles.circle(targeter.self().position, SOUL, 0.8, 12)
+                    wait 10t
+                    if (condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+                        mechanic.arsenal.fire(victim)
+                        wait 7t
+                        if (condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+                            mechanic.arsenal.fire(victim)
+                        }
+                    }
+                }
+            }
+        }
+        if (mechanic.arsenal.reload() && condition.isCombatPlayer(victim) && condition.distanceBelow(caster, victim, 32)) {
+            mechanic.sound.play(victim, "block.iron_trapdoor.close", 0.5, 1.4)
+        }
+        wait 38t
+    }
+}

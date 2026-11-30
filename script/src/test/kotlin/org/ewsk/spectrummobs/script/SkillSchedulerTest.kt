@@ -249,6 +249,24 @@ class SkillSchedulerTest {
         assertTrue(scheduler.activeExecutions().isEmpty())
     }
 
+    @Test
+    fun externallyManagedCasterKeepsStateOnWorldUnloadWhileOtherCastersAreCleared() {
+        val skill = compile("skill mark { state round = 7 }\n")
+        val scheduler = SkillScheduler()
+        val started = assertIs<SkillStartResult.Started>(scheduler.start(skill, "mob-1", worldKey = "world"))
+        scheduler.tick(0)
+        assertEquals(RuntimeValue.NumberValue(7.0), started.execution.context.stateValue("round"))
+
+        assertTrue(scheduler.cancelByWorld("world", "World unloaded") { it == "mob-1" }.isEmpty())
+        val resumed = assertIs<SkillStartResult.Started>(scheduler.start(skill, "mob-1", worldKey = "world"))
+        assertEquals(RuntimeValue.NumberValue(7.0), resumed.execution.context.stateValue("round"))
+
+        assertEquals(1, scheduler.cancelByWorld("world", "World unloaded").size)
+        assertIs<SkillStartResult.Started>(scheduler.start(skill, "mob-1", worldKey = "world")).also {
+            assertEquals(null, it.execution.context.stateValue("round"))
+        }
+    }
+
     private fun compile(source: String): TypedSkill = compile("runtime.sms", source)
 
     private fun compile(sourceName: String, source: String): TypedSkill {

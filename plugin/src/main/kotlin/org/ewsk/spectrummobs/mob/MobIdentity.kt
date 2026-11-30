@@ -1,5 +1,6 @@
 package org.ewsk.spectrummobs.mob
 
+import org.bukkit.Bukkit
 import org.bukkit.NamespacedKey
 import org.bukkit.entity.Entity
 import org.bukkit.persistence.PersistentDataType
@@ -9,6 +10,8 @@ import java.util.UUID
 object MobIdentity {
     private val definitionKey = NamespacedKey("spectrummobs", "mob_definition")
     private val instanceKey = NamespacedKey("spectrummobs", "mob_instance")
+    private val spawnerKey = NamespacedKey("spectrummobs", "spawner")
+    private val wildKey = NamespacedKey("spectrummobs", "spawner_wild")
     private val phaseKey = NamespacedKey("spectrummobs", "mob_phase")
     private val summonOwnerKey = NamespacedKey("spectrummobs", "summon_owner")
     private val summonBatchKey = NamespacedKey("spectrummobs", "summon_batch")
@@ -16,6 +19,7 @@ object MobIdentity {
     private val summonCleanupKey = NamespacedKey("spectrummobs", "summon_cleanup")
     private val modelProviderKey = NamespacedKey("spectrummobs", "model_provider")
     private val modelIdKey = NamespacedKey("spectrummobs", "model_id")
+    private val externalLifecycleKey = NamespacedKey("spectrummobs", "external_lifecycle")
 
     fun mark(entity: Entity, definitionId: String, instanceId: UUID) {
         val container = entity.persistentDataContainer
@@ -34,6 +38,38 @@ object MobIdentity {
     )?.let { runCatching { UUID.fromString(it) }.getOrNull() }
 
     fun isManaged(entity: Entity): Boolean = definitionId(entity) != null
+
+    fun setExternallyManaged(entity: Entity, managed: Boolean) {
+        val pdc = entity.persistentDataContainer
+        if (managed) pdc.set(externalLifecycleKey, PersistentDataType.BYTE, 1.toByte())
+        else pdc.remove(externalLifecycleKey)
+    }
+
+    fun isExternallyManaged(entity: Entity): Boolean =
+        entity.persistentDataContainer.get(externalLifecycleKey, PersistentDataType.BYTE) == 1.toByte()
+
+    /** Retention also applies to script summons owned by an externally managed mob. */
+    fun isLifecycleRetained(entity: Entity, resolve: (UUID) -> Entity? = Bukkit::getEntity): Boolean =
+        lifecycleOwner(entity, resolve) != null
+
+    fun lifecycleOwner(entity: Entity, resolve: (UUID) -> Entity? = Bukkit::getEntity): Entity? {
+        val visited = mutableSetOf(entity.uniqueId)
+        var current = entity
+        while (true) {
+            if (isExternallyManaged(current)) return current
+            val ownerId = summonOwner(current) ?: return null
+            if (!visited.add(ownerId)) return null
+            current = resolve(ownerId) ?: return null
+        }
+    }
+
+    fun markSpawner(entity: Entity, rule: String, wild: Boolean) {
+        entity.persistentDataContainer.set(spawnerKey, PersistentDataType.STRING, rule)
+        if (wild) entity.persistentDataContainer.set(wildKey, PersistentDataType.BYTE, 1.toByte())
+    }
+
+    fun spawner(entity: Entity): String? = entity.persistentDataContainer.get(spawnerKey, PersistentDataType.STRING)
+    fun isWild(entity: Entity) = entity.persistentDataContainer.has(wildKey, PersistentDataType.BYTE)
 
     fun markSummonOwner(entity: Entity, ownerId: UUID) {
         entity.persistentDataContainer.set(summonOwnerKey, PersistentDataType.STRING, ownerId.toString())

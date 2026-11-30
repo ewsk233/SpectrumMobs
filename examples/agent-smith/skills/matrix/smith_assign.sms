@@ -1,0 +1,10 @@
+skill smith_assign {
+    let players = targeter.encounters.players()
+    for p in targeter.random(players, players.size) {
+        if (mechanic.encounters.reserve(p, 2)) {
+            mechanic.skills.cast("matrix:smith_burst", caster, p, victim = p, spare = false)
+            return
+        }
+    }
+    for p in targeter.random(players, 1) { mechanic.skills.cast("matrix:smith_burst", caster, p, victim = p, spare = true) }
+}

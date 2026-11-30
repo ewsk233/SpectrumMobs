@@ -1,0 +1,13 @@
+skill manuscript_behavior {
+    group = "behavior"
+    concurrency = "reject"
+    let target = targeter.threat.top()
+    if (condition.isLiving(target)) {
+        if (condition.distanceBelow(caster, target, 6)) {
+            mechanic.skills.cast("spectrum:manuscript_paragraph_rebuild", caster, target, linked = false, ignoreRejected = true)
+        }
+        if (random.chance(8%)) {
+            mechanic.skills.cast("spectrum:manuscript_seeking_glyph", caster, target, linked = false, ignoreRejected = true)
+        }
+    }
+}

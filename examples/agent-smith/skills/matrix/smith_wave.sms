@@ -1,0 +1,13 @@
+skill smith_wave(first: Boolean = false, base: Number = 3, extra: Number = 1, cap: Number = 5) {
+    cooldown = 16s
+    group = "smith_wave"
+    concurrency = "reject"
+    mechanic.encounters.hold(100t)
+    if (!first) { mechanic.encounters.reset_round() }
+    repeat 3 {
+        mechanic.encounters.reinforce(base, extra, cap, 2, true)
+        for unit in targeter.encounters.members() { mechanic.skills.signal(unit, "rifle", caster) }
+        wait 6t
+    }
+    mechanic.skills.cast("matrix:smith_volley", caster, caster, final_wave = false)
+}

@@ -6,6 +6,25 @@ import kotlin.test.assertIs
 
 class MobDefinitionParserTest {
     @Test
+    fun playerSkinChecksEntityVariantAndSignedTexture() {
+        val hash = "ab".repeat(32)
+        val encoded = java.util.Base64.getEncoder().encodeToString(
+            """{"textures":{"SKIN":{"url":"http://textures.minecraft.net/texture/$hash"}}}""".toByteArray()
+        )
+        fun parse(type: String, id: String, options: Map<String, String>) = MobDefinitionParser().parse(
+            mapOf("schema-version" to 1, "id" to "matrix:agent", "type" to type,
+                "model" to mapOf("provider" to "player-skin", "id" to id, "options" to options)), "agent.yml")
+
+        val signed = mapOf("variant" to "classic", "value" to encoded, "signature" to "sample")
+        assertIs<MobDefinitionParseResult.Success>(parse("MANNEQUIN", hash, signed))
+        assertIs<MobDefinitionParseResult.Success>(parse("MANNEQUIN", hash, mapOf("variant" to "slim")))
+        assertIs<MobDefinitionParseResult.Failure>(parse("ZOMBIE", hash, signed))
+        assertIs<MobDefinitionParseResult.Failure>(parse("MANNEQUIN", "ff".repeat(32), signed))
+        assertIs<MobDefinitionParseResult.Failure>(parse("MANNEQUIN", hash, signed - "signature"))
+        assertIs<MobDefinitionParseResult.Failure>(parse("MANNEQUIN", hash, mapOf("variant" to "invalid")))
+    }
+
+    @Test
     fun parsesSkillArgumentsAlongsideLegacyResourceIds() {
         val result = MobDefinitionParser().parse(
             mapOf(

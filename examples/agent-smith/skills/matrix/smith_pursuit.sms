@@ -1,0 +1,39 @@
+skill smith_pursuit {
+    group = "smith_pursuit"
+    concurrency = "reject"
+    for victim in targeter.encounters.players() {
+        if (condition.encounters.can_attack(victim)) {
+            if (phase == "replication") {
+                let wave = mechanic.skills.cast("matrix:smith_wave", caster, victim, ignoreRejected = true)
+                if (wave.success) { return }
+                for unit in targeter.random(targeter.encounters.members(), 1) {
+                    if (mechanic.encounters.consume_visits(victim, 3)) {
+                        mechanic.skills.cast("matrix:smith_flank", unit, victim, victim = victim, ignoreRejected = true)
+                    }
+                }
+            }
+            if (!condition.arsenal.clear_shot(victim) || condition.distanceBelow(caster, victim, 2)) {
+                mechanic.sound.play(victim, "entity.enderman.teleport", 0.7, 0.65)
+                wait 12t
+                if (!condition.encounters.can_attack(victim)) { return }
+                let moved = mechanic.arsenal.blink_to_shot(victim, 7) || mechanic.arsenal.blink_to_nearby_shot(victim, 2)
+                if (!moved && !condition.arsenal.clear_shot(victim)) { return }
+            }
+            mechanic.arsenal.aim(true)
+            wait 12t
+            if (condition.encounters.can_attack(victim) && condition.arsenal.clear_shot(victim)) {
+                let fired = (phase == "contact" && mechanic.arsenal.fire(victim)) || (phase != "contact" && mechanic.arsenal.auto_fire(victim, 8t))
+                if (fired) { state.increment("pursuit_rounds", 1) }
+            }
+            wait 9t
+            mechanic.arsenal.aim(false)
+            if (condition.arsenal.magazine_empty() || state.get("pursuit_rounds") >= 2) {
+                if (mechanic.arsenal.reload()) {
+                    state.set("pursuit_rounds", 0)
+                    wait 20t
+                }
+            }
+            return
+        }
+    }
+}

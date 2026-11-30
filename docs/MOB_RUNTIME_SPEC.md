@@ -23,7 +23,7 @@ SpectrumMobs 生成的受管实体会设置为持久实体，并关闭 `removeWh
 
 怪物还可以使用 `behavior` 绑定周期行为技能，使用 `target-rules` 绑定威胁目标计算器，使用 `damage-rules` 绑定伤害倍率规则。完整语义见 [威胁表、行为策略与规则计算器](THREAT_BEHAVIOR_SPEC.md)。
 
-`movement` 使用通用移动控制器按 Tick 更新实体速度；`model.provider: display` 会创建可清理的 TextDisplay 视觉附属实体。视觉实体不参与生命值和受伤判定，世界卸载、实体移除和死亡时会清理。
+移动控制器按配置周期更新。外部控制器默认保留原版 AI；注册时可显式指定 `replacesVanillaAi = true`，内置 `hover` 选择接管。解除接管时恢复实体原先的感知状态。`model` 仅供 `MobModelIntegration` 扩展解释；本体没有 `display` 或 `text-display` 渲染器。
 
 ## 事件触发
 

@@ -1,0 +1,16 @@
+schema-version: 1
+id: spectrum:manuscript_core
+type: SHULKER
+
+display:
+  name: "&c句核碎片"
+  name-visible: true
+
+attributes:
+  max-health: 35.0
+  knockback-resistance: 1.0
+
+events:
+  death:
+    - spectrum:manuscript_core_death
+

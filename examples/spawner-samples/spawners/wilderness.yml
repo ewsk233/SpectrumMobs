@@ -1,0 +1,16 @@
+schema-version: 1
+id: spectrum:wilderness_guardians
+mode: around-players
+mob: spectrum:ember_guardian
+scope:
+  world: world_survival
+placement:
+  min-distance: 24
+  max-distance: 40
+  terrain: ground
+schedule:
+  interval: 15s
+  amount: 2
+limits:
+  max-alive: 30
+  nearby: { radius: 48, max-alive: 4 }

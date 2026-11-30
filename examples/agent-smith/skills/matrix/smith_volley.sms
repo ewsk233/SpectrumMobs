@@ -1,0 +1,30 @@
+skill smith_volley(final_wave: Boolean = false) {
+    group = "smith_volley"
+    concurrency = "reject"
+    mechanic.encounters.hold(96t)
+    mechanic.encounters.reset_round()
+    let copies = targeter.encounters.members()
+    for unit in copies { mechanic.skills.signal(unit, "rifle", caster) }
+    let pair = targeter.random(copies, 2)
+    for first in pair {
+        for second in pair {
+            if (mechanic.encounters.link(first, second)) {
+                mechanic.particles.line(position.offset(first.position, 0, 1, 0), position.offset(second.position, 0, 1, 0), COMPOSTER, 0.4)
+            }
+        }
+    }
+    mechanic.skills.cast("matrix:smith_assign", caster, caster)
+    for unit in copies { mechanic.skills.cast("matrix:smith_assign", unit, caster) }
+    wait 8t
+    for p in targeter.encounters.players() {
+        mechanic.sound.play(p, "block.bell.use", 0.95, 0.8)
+        mechanic.actionbar.show(p, "&2[齐声宣判] &f所有史密斯同时举枪。")
+    }
+    wait 30t
+    for p in targeter.encounters.players() { mechanic.sound.play(p, "block.bell.use", 1, 1.3) }
+    wait 16t
+    if (mechanic.arsenal.reload()) { state.set("pursuit_rounds", 0) }
+    mechanic.entity.swing(caster, true)
+    for p in targeter.encounters.players() { mechanic.actionbar.show(p, "&7枪声停了。只有一人正在更换弹匣。") }
+    if (final_wave) { mechanic.encounters.clear_members() }
+}

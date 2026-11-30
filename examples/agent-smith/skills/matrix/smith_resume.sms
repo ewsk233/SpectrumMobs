@@ -1,0 +1,16 @@
+skill smith_resume {
+    mechanic.arsenal.aim(false)
+    if (phase == "contact") { return }
+    mechanic.skills.signal(caster, "rifle", caster)
+    if (phase == "replication") {
+        mechanic.skills.cast("matrix:smith_wave", caster, caster, ignoreRejected = true)
+        return
+    }
+    if (phase == "last_call") {
+        if (condition.hasTag(caster, "matrix.smith.final_resolved")) {
+            mechanic.encounters.clear_members()
+        } else {
+            mechanic.skills.cast("matrix:smith_transfer", caster, caster, final_call = true)
+        }
+    }
+}

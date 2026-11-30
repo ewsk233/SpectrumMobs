@@ -6,6 +6,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.ewsk.spectrummobs.config.MobConfigReloadResult
+import org.ewsk.spectrummobs.config.MobConfigRepository
+import org.ewsk.spectrummobs.runtime.ProjectileService
+import org.ewsk.spectrummobs.runtime.SkillRuntimeService
+import org.yaml.snakeyaml.Yaml
+import java.io.File
 
 class SkillFileRepositoryTest {
     @Test
@@ -65,14 +71,40 @@ class SkillFileRepositoryTest {
         } finally { directory.deleteRecursively() }
     }
     @Test
-    fun everyBundledSkillCompilesWithFinalApi() {
-        val directory = java.io.File(assertNotNull(javaClass.getResource("/skills")).toURI())
-        val result = assertIs<SkillReloadResult.Success>(SkillFileRepository(directory).reload())
-        val skillFiles = directory.walkTopDown()
-            .filter { it.isFile && it.extension == "sms" }
-            .count { Regex("(?m)^\\s*skill\\s+").containsMatchIn(it.readText()) }
-        assertEquals(skillFiles, result.snapshot.skills.size)
-        assertEquals(emptyList(), result.diagnostics)
+    fun starterAndEachOptionalPackLoadIndependentlyWithAllReferences() {
+        for ((prefix, mobIds) in mapOf(
+            "" to setOf("ember_guardian"),
+            "/examples/manuscript" to setOf("manuscript_silence", "manuscript_pillar", "manuscript_fragment", "manuscript_core"),
+            "/examples/magma-lord" to setOf("magma_lord", "magma_minion"),
+            "/examples/skill-samples" to emptySet()
+        )) {
+            val directory = File(assertNotNull(javaClass.getResource("$prefix/skills")).toURI())
+            val runtime = SkillRuntimeService(SkillFileRepository(directory), projectileService = ProjectileService(),
+                summonMob = { error("Loading definitions must not spawn entities") })
+            val skills = assertIs<SkillReloadResult.Success>(runtime.reload())
+            assertEquals(emptyList(), skills.diagnostics, prefix)
+            val files = directory.walkTopDown().filter { it.isFile && it.extension == "sms" }.toList()
+            assertEquals(files.count { Regex("(?m)^\\s*skill\\s+").containsMatchIn(it.readText()) }, skills.snapshot.skills.size)
+            val skillIds = skills.snapshot.skills.keys.map { it.toString() }.toSet()
+            if (prefix.isEmpty()) assertEquals(setOf("spectrum:flame_nova", "spectrum:boss_warning"), skillIds)
+            if (mobIds.isNotEmpty()) {
+                val mobs = File(assertNotNull(javaClass.getResource("$prefix/mobs")).toURI())
+                val repo = MobConfigRepository(mobs, fileReader = { file -> file.reader().use { Yaml().load(it) } })
+                val result = assertIs<MobConfigReloadResult.Success>(repo.reload(runtime::validateMobDefinition))
+                assertEquals(emptyList(), result.diagnostics, prefix)
+                assertEquals(mobIds.map { "spectrum:$it" }.toSet(), result.snapshot.definitions.keys.map { it.toString() }.toSet())
+            }
+            // 这些示例用字面量调用子技能和召唤物；重构示例包不能留下悬空的运行时引用。
+            val literalCall = Regex("""mechanic\.(skills\.cast|mob\.summon)\(\s*(?:id\s*=\s*)?"([^"]+)"""")
+            val impactBinding = Regex("""\bonHit\s*=\s*"([^"]+)"""")
+            files.forEach { file ->
+                val source = file.readText()
+                for ((call, id) in literalCall.findAll(source).map { it.destructured }) {
+                    assertTrue(if (call == "skills.cast") id in skillIds else mobIds.any { id == "spectrum:$it" }, "${file.name}: $id")
+                }
+                impactBinding.findAll(source).forEach { assertTrue(it.groupValues[1] in skillIds, "${file.name}: ${it.value}") }
+            }
+        }
     }
 
     @Test
@@ -131,7 +163,7 @@ class SkillFileRepositoryTest {
 
     @Test
     fun bundledBlueFlameRingSkillCompiles() {
-        val resource = assertNotNull(javaClass.getResource("/skills/spectrum/blue_flame_ring.sms"))
+        val resource = assertNotNull(javaClass.getResource("/examples/skill-samples/skills/spectrum/blue_flame_ring.sms"))
         val directory = Files.createTempDirectory("spectrum-blue-ring-skills-").toFile()
         try {
             val file = directory.resolve("spectrum/blue_flame_ring.sms")
@@ -162,7 +194,7 @@ class SkillFileRepositoryTest {
             names.forEach { name ->
                 val file = directory.resolve("spectrum/$name.sms")
                 file.parentFile.mkdirs()
-                assertNotNull(javaClass.getResourceAsStream("/skills/spectrum/$name.sms")).use { input ->
+                assertNotNull(javaClass.getResourceAsStream("/examples/magma-lord/skills/spectrum/$name.sms")).use { input ->
                     input.copyTo(file.outputStream())
                 }
             }

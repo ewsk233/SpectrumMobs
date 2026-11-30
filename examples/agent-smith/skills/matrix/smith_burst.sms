@@ -1,0 +1,35 @@
+skill smith_burst(victim: Player, spare: Boolean) {
+    group = "smith_fire"
+    concurrency = "replace"
+    let previous = victim.position
+    mechanic.arsenal.stop_fire()
+    wait 8t
+    if (!condition.encounters.participant(victim) || !condition.encounters.ready()) { return }
+    let live = targeter.target()
+    if (spare && position.within(previous, live.position, 1.5)) {
+        if (!mechanic.arsenal.lock_point(victim, previous, 2.8)) { return }
+    } else {
+        if (spare) {
+            if (!mechanic.arsenal.lock_point(victim, previous, 0)) { return }
+        } else {
+            if (!mechanic.arsenal.lock_point(victim, live.position, 0)) { return }
+        }
+    }
+    mechanic.arsenal.aim(true)
+    repeat 15 {
+        wait 2t
+        if (!condition.encounters.ready() || !condition.encounters.participant(victim)) {
+            mechanic.arsenal.aim(false)
+            return
+        }
+    }
+    mechanic.arsenal.auto_fire_locked(victim, 14t)
+    repeat 7 {
+        wait 2t
+        if (!condition.encounters.ready() || !condition.encounters.participant(victim)) { mechanic.arsenal.stop_fire() }
+    }
+    mechanic.arsenal.aim(false)
+    // Copies refill after the visible counterattack window.
+    wait 43t
+    mechanic.arsenal.reload()
+}

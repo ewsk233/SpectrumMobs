@@ -370,6 +370,8 @@ class TypeChecker(
                 "attacker" -> ScriptType.Entity
                 "cause" -> ScriptType.Text
                 "hand" -> ScriptType.Text
+                "hitType" -> ScriptType.Text
+                "hitPosition" -> ScriptType.Position
                 else -> unknownMember(receiver, name, location)
             }
             ScriptType.OperationResult -> when (name) {
@@ -512,7 +514,7 @@ class TypeChecker(
     }
 
     private companion object {
-        val PARTICLE_NAMES = setOf("FLAME", "SOUL", "PORTAL", "END_ROD", "ELECTRIC_SPARK", "SOUL_FIRE_FLAME", "REDSTONE", "ENCHANT", "WITCH")
+        val PARTICLE_NAMES = setOf("FLAME", "SOUL", "PORTAL", "END_ROD", "ELECTRIC_SPARK", "SOUL_FIRE_FLAME", "REDSTONE", "ENCHANT", "WITCH", "COMPOSTER")
         val RESERVED_PARAMETER_NAMES = setOf(
             "caster", "target", "event", "phase", "interval", "id", "linked", "random", "state",
             "variables", "skills", "command", "targeter", "condition", "mechanic"

@@ -4,6 +4,17 @@ package org.ewsk.spectrummobs.script
 object StandardScriptActions {
     fun bind(builder: ScriptApiBindings.Builder): ScriptApiBindings.Builder = builder
         .bind("targeter.self") { context, _ -> context.resolveEntity(context.caster) ?: RuntimeValue.NullValue }
+        .bind("position.within") { _, args ->
+            val first = args.value("first", 0) as RuntimeValue.PositionValue
+            val second = args.value("second", 1) as RuntimeValue.PositionValue
+            val radius = args.number("radius", 2)
+            require(radius.isFinite() && radius >= 0) { "Radius must be finite and non-negative" }
+            RuntimeValue.BooleanValue(first.world == second.world && RuntimeTargeting.distanceSquared(first, second) <= radius * radius)
+        }
+        .bind("position.offset") { _, args ->
+            val at = args.value("at", 0) as RuntimeValue.PositionValue
+            at.copy(x = at.x + args.number("x", 1), y = at.y + args.number("y", 2), z = at.z + args.number("z", 3))
+        }
         .bind("targeter.target") { context, _ -> context.resolveEntity(context.target) ?: RuntimeValue.NullValue }
         .bind("targeter.attacker") { context, _ ->
             val attacker = context.event.attacker

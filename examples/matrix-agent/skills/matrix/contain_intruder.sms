@@ -1,0 +1,40 @@
+skill contain_intruder {
+    group = "agent_containment"
+    concurrency = "reject"
+    let victim = targeter.players.nearestCombat(caster.position, 30)
+    if (!condition.isCombatPlayer(victim)) {
+        return
+    }
+    mechanic.arsenal.infinite_reserve(true)
+
+    if (!condition.arsenal.clear_shot(victim)) {
+        mechanic.actionbar.show(victim, "&2[封锁指令] &7「位置已锁定。」")
+        mechanic.sound.play(victim, "entity.enderman.teleport", 0.65, 0.7)
+        mechanic.particles.circle(caster.position, SOUL, 0.8, 12)
+        wait 8t
+        if (!condition.isCombatPlayer(victim) || !condition.distanceBelow(caster, victim, 32)) {
+            return
+        }
+        if (!condition.arsenal.clear_shot(victim)) {
+            let moved = mechanic.arsenal.blink_to_shot(victim, 10) || mechanic.arsenal.blink_to_shot(victim, 5)
+            if (!moved && !mechanic.arsenal.blink_to_nearby_shot(victim, 2)) {
+                wait 24t
+                return
+            }
+            mechanic.particles.circle(targeter.self().position, SOUL, 0.8, 12)
+        }
+    }
+
+    mechanic.actionbar.show(victim, "&c[封锁指令] &7步枪正在瞄准你。")
+    mechanic.arsenal.aim(true)
+    wait 16t
+    if (!condition.isCombatPlayer(victim) || !condition.distanceBelow(caster, victim, 32) || !condition.arsenal.clear_shot(victim)) {
+        mechanic.arsenal.aim(false)
+        return
+    }
+    mechanic.arsenal.auto_fire(victim, 12t)
+    wait 14t
+    mechanic.arsenal.aim(false)
+    mechanic.arsenal.reload()
+    wait 44t
+}

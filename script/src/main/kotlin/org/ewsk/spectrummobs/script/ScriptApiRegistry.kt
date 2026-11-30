@@ -92,6 +92,7 @@ class ScriptApiRegistry private constructor(
             function("condition.any", listOf(FunctionParameter("left", ScriptType.Boolean), FunctionParameter("right", ScriptType.Boolean)), ScriptType.Boolean)
             function("condition.not", listOf(FunctionParameter("value", ScriptType.Boolean)), ScriptType.Boolean)
             function("condition.isPlayer", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
+            function("condition.isCombatPlayer", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
             function("condition.isLiving", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
             function("condition.healthBelow", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("threshold", ScriptType.Numeric)), ScriptType.Boolean)
             function("condition.healthAbove", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("threshold", ScriptType.Numeric)), ScriptType.Boolean)
@@ -155,12 +156,18 @@ class ScriptApiRegistry private constructor(
                     FunctionParameter("player", ScriptType.Player),
                     FunctionParameter("sound", ScriptType.Text),
                     FunctionParameter("volume", ScriptType.Number),
-                    FunctionParameter("pitch", ScriptType.Number)
+                    FunctionParameter("pitch", ScriptType.Number),
+                    FunctionParameter("at", ScriptType.Position, required = false)
                 ),
                 ScriptType.Unit
             )
             function("mechanic.entity.setHealth", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("amount", ScriptType.Number)), ScriptType.Unit)
+            function("mechanic.entity.rename", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("name", ScriptType.Text)), ScriptType.Unit)
+            function("mechanic.skills.signal", listOf(FunctionParameter("receiver", ScriptType.Entity), FunctionParameter("name", ScriptType.Text),
+                FunctionParameter("target", ScriptType.Entity)), ScriptType.Boolean)
             function("mechanic.entity.teleport", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("position", ScriptType.Position)), ScriptType.Unit)
+            function("mechanic.entity.blink", listOf(FunctionParameter("target", ScriptType.Entity), FunctionParameter("distance", ScriptType.Number)), ScriptType.Boolean)
+            function("targeter.players.nearestCombat", listOf(FunctionParameter("center", ScriptType.Position), FunctionParameter("radius", ScriptType.Number)), ScriptType.Player)
             function(
                 "mechanic.entity.velocity",
                 listOf(
@@ -202,7 +209,8 @@ class ScriptApiRegistry private constructor(
                     FunctionParameter("damage", ScriptType.Number),
                     FunctionParameter("lifetime", ScriptType.Duration),
                     FunctionParameter("hitRadius", ScriptType.Number),
-                    FunctionParameter("placeOnHit", ScriptType.Boolean, required = false)
+                    FunctionParameter("placeOnHit", ScriptType.Boolean, required = false),
+                    FunctionParameter("onHit", ScriptType.Text, required = false)
                 ),
                 ScriptType.Unit
             )
@@ -214,7 +222,8 @@ class ScriptApiRegistry private constructor(
                     FunctionParameter("count", ScriptType.Number, required = false),
                     FunctionParameter("tag", ScriptType.Text, required = false),
                     FunctionParameter("ignoreRejected", ScriptType.Boolean, required = false),
-                    FunctionParameter("lifetime", ScriptType.Duration, required = false)
+                    FunctionParameter("lifetime", ScriptType.Duration, required = false),
+                    FunctionParameter("ringRadius", ScriptType.Number, required = false)
                 ),
                 ScriptType.OperationResult
             )
@@ -260,6 +269,11 @@ class ScriptApiRegistry private constructor(
             function("command.raw", listOf(FunctionParameter("command", ScriptType.Text)), ScriptType.Unit)
             function("command.run", listOf(FunctionParameter("id", ScriptType.Text), FunctionParameter("target", ScriptType.Entity)), ScriptType.Unit)
             function("variables.get", listOf(FunctionParameter("scope", ScriptType.Text), FunctionParameter("key", ScriptType.Text)), ScriptType.Number, safeInHeaders = true)
+            function("position.within", listOf(FunctionParameter("first", ScriptType.Position), FunctionParameter("second", ScriptType.Position),
+                FunctionParameter("radius", ScriptType.Number)), ScriptType.Boolean, safeInHeaders = true)
+            function("position.offset", listOf(FunctionParameter("at", ScriptType.Position), FunctionParameter("x", ScriptType.Number),
+                FunctionParameter("y", ScriptType.Number), FunctionParameter("z", ScriptType.Number)), ScriptType.Position, safeInHeaders = true)
+            function("mechanic.entity.swing", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("offhand", ScriptType.Boolean)), ScriptType.Unit)
             function("variables.set", listOf(FunctionParameter("scope", ScriptType.Text), FunctionParameter("key", ScriptType.Text), FunctionParameter("value", ScriptType.Number)), ScriptType.Unit)
             function("variables.increment", listOf(FunctionParameter("scope", ScriptType.Text), FunctionParameter("key", ScriptType.Text), FunctionParameter("amount", ScriptType.Number)), ScriptType.Number)
             function("variables.has", listOf(FunctionParameter("scope", ScriptType.Text), FunctionParameter("key", ScriptType.Text)), ScriptType.Boolean, safeInHeaders = true)
@@ -273,7 +287,8 @@ class ScriptApiRegistry private constructor(
             FunctionParameter("damage", ScriptType.Number),
             FunctionParameter("lifetime", ScriptType.Duration),
             FunctionParameter("hitRadius", ScriptType.Number),
-            FunctionParameter("placeOnHit", ScriptType.Boolean, required = false)
+            FunctionParameter("placeOnHit", ScriptType.Boolean, required = false),
+            FunctionParameter("onHit", ScriptType.Text, required = false)
         )
 
         private fun projectileForwardParameters() = listOf(
@@ -282,7 +297,8 @@ class ScriptApiRegistry private constructor(
             FunctionParameter("damage", ScriptType.Number),
             FunctionParameter("lifetime", ScriptType.Duration),
             FunctionParameter("hitRadius", ScriptType.Number),
-            FunctionParameter("placeOnHit", ScriptType.Boolean, required = false)
+            FunctionParameter("placeOnHit", ScriptType.Boolean, required = false),
+            FunctionParameter("onHit", ScriptType.Text, required = false)
         )
     }
 
@@ -344,7 +360,7 @@ class ScriptApiRegistry private constructor(
 
             val API_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+")
             val PARAMETER_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
-            val API_ROOTS = setOf("targeter", "condition", "mechanic", "random", "state", "command", "variables")
+            val API_ROOTS = setOf("targeter", "condition", "mechanic", "random", "state", "command", "variables", "position")
             val RESERVED_ROOTS = setOf("caster", "target", "event", "phase", "interval", "flame", "soul", "skill", "let", "if", "else", "for", "in", "repeat", "return", "wait", "cooldown", "requires", "true", "false", "null")
         }
     }

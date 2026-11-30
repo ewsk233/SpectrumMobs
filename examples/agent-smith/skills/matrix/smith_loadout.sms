@@ -1,0 +1,7 @@
+skill smith_loadout(gun: String, attachments: List<String>, bullet_tier: Number, armor_tier: Number) {
+    if (mechanic.arsenal.equip_with(gun, 0, attachments)) {
+        mechanic.arsenal.ammo_tier(bullet_tier)
+        mechanic.arsenal.infinite_reserve(true)
+    }
+    mechanic.arsenal.armor_tier("chest", armor_tier)
+}

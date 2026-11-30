@@ -177,7 +177,7 @@ class RuntimeContext(
     }
 
     private companion object {
-        val PARTICLE_NAMES = setOf("FLAME", "SOUL", "PORTAL", "END_ROD", "ELECTRIC_SPARK", "SOUL_FIRE_FLAME", "REDSTONE", "ENCHANT", "WITCH")
+        val PARTICLE_NAMES = setOf("FLAME", "SOUL", "PORTAL", "END_ROD", "ELECTRIC_SPARK", "SOUL_FIRE_FLAME", "REDSTONE", "ENCHANT", "WITCH", "COMPOSTER")
     }
 }
 

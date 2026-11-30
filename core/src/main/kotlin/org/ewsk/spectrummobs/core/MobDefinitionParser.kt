@@ -51,6 +51,21 @@ class MobDefinitionParser(
         val summons = parseSummons(values["summons"], source, diagnostics)
         val drops = parseDrops(values["drops"], source, diagnostics)
         val model = parseModel(values["model"], source, diagnostics)
+        if (model?.provider == "player-skin") {
+            if (!entityType.orEmpty().substringAfter(':').equals("MANNEQUIN", true))
+                error(diagnostics, source, "type", "player-skin requires MANNEQUIN")
+            if (!model.id.matches(Regex("[0-9a-f]{32,64}")))
+                error(diagnostics, source, "model.id", "Expected a textures.minecraft.net texture hash")
+            if (model.options["variant"] !in setOf(null, "classic", "slim"))
+                error(diagnostics, source, "model.options.variant", "Expected classic or slim")
+            if (("value" in model.options) != ("signature" in model.options))
+                error(diagnostics, source, "model.options", "Provide both value and signature for a signed profile")
+            model.options["value"]?.let { value ->
+                val decoded = runCatching { String(java.util.Base64.getDecoder().decode(value), Charsets.UTF_8) }.getOrDefault("")
+                if (!Regex("""https?://textures\.minecraft\.net/texture/${model.id}""" + "\"").containsMatchIn(decoded))
+                    error(diagnostics, source, "model.options.value", "Signed texture must match model.id")
+            }
+        }
         val behavior = parseBehavior(values["behavior"], source, diagnostics)
         val damageRules = parseDamageRules(values["damage-rules"], source, diagnostics)
         val targetRules = parseTargetRules(values["target-rules"], source, diagnostics)
@@ -478,15 +493,24 @@ class MobDefinitionParser(
 
     private fun parseMovement(value: Any?, source: String, diagnostics: MutableList<ConfigurationDiagnostic>): MobMovementDefinition? {
         val values = section(value, "movement", source, diagnostics) ?: return null
-        checkUnknownKeys(values, setOf("controller", "hover-height", "target-distance", "speed", "update-period"), "movement", source, diagnostics)
-        val controller = optionalString(values["controller"], "movement.controller", source, diagnostics)
-            ?.trim()?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9_.-]+")) } ?: "none"
-        val hoverHeight = boundedNumber(values["hover-height"], "movement.hover-height", source, diagnostics, 0.0, 128.0) ?: 3.0
-        val targetDistance = boundedNumber(values["target-distance"], "movement.target-distance", source, diagnostics, 0.0, 128.0) ?: 8.0
-        val speed = boundedNumber(values["speed"], "movement.speed", source, diagnostics, 0.0, 10.0) ?: 0.25
+        val controller = string(values["controller"], "movement.controller", source, diagnostics)?.trim()?.lowercase() ?: return null
+        if (!controller.matches(Regex("[a-z0-9_.-]+"))) {
+            error(diagnostics, source, "movement.controller", "Invalid movement controller ID")
+            return null
+        }
+        val isHover = controller == "hover"
+        val keys = if (isHover) setOf("hover-height", "target-distance", "speed") else setOf("options")
+        checkUnknownKeys(values, keys + setOf("controller", "update-period"), "movement", source, diagnostics)
         val updatePeriod = parseDurationTicks(values["update-period"] ?: "1t", "movement.update-period", source, diagnostics) ?: 1L
         if (updatePeriod <= 0L) error(diagnostics, source, "movement.update-period", "Must be greater than 0")
-        return MobMovementDefinition(controller, hoverHeight, targetDistance, speed, updatePeriod)
+        if (!isHover) return MobMovementDefinition(controller, updatePeriod,
+            options = parseStringMap(values["options"], "movement.options", source, diagnostics))
+        val defaults = HoverMovementSettings()
+        return MobMovementDefinition(controller, updatePeriod, HoverMovementSettings(
+            boundedNumber(values["hover-height"], "movement.hover-height", source, diagnostics, 0.0, 128.0) ?: defaults.hoverHeight,
+            boundedNumber(values["target-distance"], "movement.target-distance", source, diagnostics, 0.0, 128.0) ?: defaults.targetDistance,
+            boundedNumber(values["speed"], "movement.speed", source, diagnostics, 0.0, 10.0) ?: defaults.speed
+        ))
     }
 
     private fun parseModel(

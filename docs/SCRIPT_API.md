@@ -20,6 +20,7 @@
 | `targeter.target()` | 当前触发目标的新快照；失效时为 `null`；没有显式目标的上下文默认使用施法者 |
 | `targeter.attacker()` | `event.attacker` 对应实体的新快照；不存在或失效时为 `null` |
 | `targeter.players.within(center, radius)` | 球形范围内有效、在线玩家的 `List<Player>` |
+| `targeter.players.nearestCombat(center, radius)` | 同一范围内最近的生存或冒险玩家，无人时返回 `null`。 |
 | `targeter.entities.within(center, radius)` | 球形范围内有效且未死亡的已加载实体 `List<Entity>`，包含施法者和非生物实体 |
 | `targeter.entities.nearest(center, radius)` | 球形范围内最近的有效实体，排除施法者；没有候选时为 `null` |
 | `targeter.entities.tagged(center, radius, tag)` | 选择范围内带有 Bukkit scoreboard tag 的实体 |
@@ -39,6 +40,7 @@
 | 调用 | 行为 |
 | --- | --- |
 | `condition.isPlayer(entity)` | 当前是否为有效、在线玩家 |
+| `condition.isCombatPlayer(entity)` | 当前是存活、在线的生存或冒险玩家。等待后可用它重新检查已锁定的玩家。 |
 | `condition.isLiving(entity)` | 当前是否为有效、未死亡生物 |
 | `condition.healthBelow(entity, threshold)` | 当前生命值严格小于阈值 |
 | `condition.healthAbove(entity, threshold)` | 当前生命值严格大于阈值 |
@@ -71,6 +73,7 @@
 | `mechanic.ignite(target, duration)` | 设置燃烧时长 |
 | `mechanic.entity.setHealth(entity, amount)` | 设置生命值，限制到 `0..最大生命` |
 | `mechanic.entity.teleport(entity, position)` | 传送到位置快照 |
+| `mechanic.entity.blink(target, distance)` | 施法者跳至同世界目标周围的安全地面。距离为 1–32 格，按实体体积检查落脚、净空、玩家占用和已加载区块；成功返回 `true`。 |
 | `mechanic.entity.velocity(entity, x, y, z)` | 设置速度 |
 | `mechanic.entity.remove(entity)` | 移除实体 |
 | `mechanic.entity.addTag(entity, tag)` | 添加 scoreboard tag |
@@ -86,10 +89,10 @@
 | `mechanic.title.show(player, title, subtitle, fadeIn, stay, fadeOut)` | 发送 Title，时间参数为时长 |
 | `mechanic.actionbar.show(player, message)` | 发送 ActionBar |
 | `mechanic.sound.play(player, sound, volume, pitch)` | 播放声音 |
-| `mechanic.projectile.launch(from, to, material, speed, damage, lifetime, hitRadius, placeOnHit?)` | 向目标位置发射受控方块投射物 |
-| `mechanic.projectile.forward(material, speed, damage, lifetime, hitRadius, placeOnHit?)` | 按施法者当前视线发射 |
-| `mechanic.projectile.homing(target, material, speed, turnRate, damage, lifetime, hitRadius, placeOnHit?)` | 发射会逐 tick 转向目标的方块投射物 |
-| `mechanic.mob.summon(id, at, count?, tag?, ignoreRejected?, lifetime?)` | 生成受管小兵，默认 1 个，单次最多 64 个，返回 `OperationResult`；批次登记执行资源所有权 |
+| `mechanic.projectile.launch(from, to, material, speed, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 向目标位置发射受控方块投射物 |
+| `mechanic.projectile.forward(material, speed, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 按施法者当前视线发射 |
+| `mechanic.projectile.homing(target, material, speed, turnRate, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 发射会逐 tick 转向目标的方块投射物 |
+| `mechanic.mob.summon(id, at, count?, tag?, ignoreRejected?, lifetime?, ringRadius?)` | 在 `at` 生成受管小兵，默认 1 个，最多 64 个；多只且显式给出正的 `ringRadius`（至多 128 格）才沿水平圆周均匀排列。返回带批次所有权的 `OperationResult` |
 | `mechanic.mob.cleanup(owner, batch)` | 清理指定批次的存活成员，不计为战斗死亡 |
 | `mechanic.skills.cast(id, caster, target, linked?, ignoreRejected?)` | 显式指定目标启动子技能，返回 `OperationResult`；仅允许忽略预期拒绝 |
 | `mechanic.threat.add(entity, amount)` | 为施法者增加目标威胁值 |
@@ -104,6 +107,29 @@
 消息动作的 `player` 要求 `Player`；玩家 Targeter 及其随机子集保留该类型。文本使用原生 `&` / `§` 颜色码，也支持 `i18n:节点名`，不解析 MiniMessage。
 
 `placeOnHit` 默认 `false`，开启时只在允许放置的方块碰撞点放置真实方块。小兵归属、并存上限与清理由 YAML `summons` 控制。Boss 的持久血条使用 YAML `bossbar`；脚本动作负责临时反馈。
+
+`onHit` 是可选的技能 ID 字符串，可以跳过 `placeOnHit` 直接按名填写。发射时绑定该技能和规则，飞行期间重载不会更换它；找不到技能或子技能含无默认值的必填参数时，发射失败，不生成弹体。省略 `onHit` 时只处理基础伤害和可选放置。`damage = 0` 可用于仅施加状态的投射物，不额外触发零伤害事件。
+
+下面是两个独立 `.sms` 文件。被挡弹时减速的是挡弹者；撞墙时，即使没有实体目标，也能在真实碰撞点显示反馈。
+
+```sms
+skill frost_bolt {
+    mechanic.projectile.forward("ICE", 1.2, 4, 50t, 0.4, onHit = "spectrum:frost_impact")
+}
+```
+
+```sms
+skill frost_impact {
+    requires event.name == "projectile_hit"
+    if (event.hitType == "entity" && condition.isLiving(target)) {
+        mechanic.entity.potion(target, "SLOW", 2s, 0)
+    } else {
+        if (event.hitType == "block") {
+            mechanic.particles.circle(event.hitPosition, SOUL, 1.5, 24)
+        }
+    }
+}
+```
 
 ## 辅助服务
 
@@ -196,3 +222,16 @@ Targeter 与 Condition 默认可以用于头部，扩展实现必须保持只读
 ## 验证
 
 测试覆盖旧语法拒绝、绑定完整性、扩展注册、参数绑定、泛型玩家列表、返回类型、查询预算、球形边界、最近排序、随机去重、跨世界距离、生命阈值、短路、等待后的状态变化、冷却，以及内置技能整体编译。文档中标记为 `sms` 的完整示例也参与编译测试。
+
+## 接收信号和空间演出
+
+| 调用 | 效果 |
+| --- | --- |
+| `mechanic.skills.signal(receiver, name, target)` | 在接收者的怪物 YML 中查找 `events.signal_<name>`，以接收者为施法者，把 `target` 传给处理技能。每个处理器使用自己的 YML `args`。至少一个处理器启动时返回真。子技能受原调用深度、取消和资源清理规则约束。 |
+| `mechanic.entity.rename(entity, name)` | 设置实体显示名称，支持 `&` 颜色码。 |
+| `mechanic.entity.swing(entity, offhand)` | 播放生物挥手动作，`true` 表示副手。 |
+| `position.offset(at, x, y, z)` | 返回同世界内偏移后的新坐标，三个数值以方块为单位。 |
+| `position.within(first, second, radius)` | 判断两个坐标是否同世界，且距离在给定半径内。包括边界。 |
+| `mechanic.sound.play(player, sound, volume, pitch, at)` | 仅向指定玩家播放声音。可选参数 `at` 指定同世界的声源位置，省略后在玩家位置播放。 |
+
+例如，巡逻队长可调用 `mechanic.skills.signal(guard, "alarm", intruder)`。哨兵在 `events.signal_alarm` 绑定鸣钟技能，守卫在同名事件绑定护送技能，两者可以使用各自的参数。

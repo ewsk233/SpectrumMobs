@@ -1,0 +1,16 @@
+schema-version: 1
+id: spectrum:manuscript_pillar
+type: SHULKER
+
+display:
+  name: "&d语法碑"
+  name-visible: true
+
+attributes:
+  max-health: 45.0
+  knockback-resistance: 1.0
+
+events:
+  death:
+    - spectrum:manuscript_pillar_death
+

@@ -16,8 +16,10 @@ SpectrumMobs 是一个基于 Kotlin 与 TabooLib 的 Minecraft 怪物与技能�
 
 - [架构设计](docs/ARCHITECTURE.md)
 - [配置规范](docs/CONFIG_SPEC.md)
+- [固定点、世界与区域刷怪](docs/SPAWNER_SPEC.md)
 - [脚本规范](docs/SCRIPT_SPEC.md)
 - [Targeter、Condition 与 Mechanics API](docs/SCRIPT_API.md)
+- [第三方插件开发 API 与 mechanic 注册](docs/MECHANIC_API.md)
 - [运行时规范](docs/RUNTIME_SPEC.md)
 - [施法管理与打断](docs/CASTING_SPEC.md)
 - [参数化技能与规则模块](docs/PARAMETER_RULE_SPEC.md)
@@ -42,7 +44,9 @@ Linux 或 macOS：
 ./gradlew clean build
 ```
 
-构建产物位于 `plugin/build/libs/`。
+插件 JAR 位于 `plugin/build/libs/`。新装只释放熔火守卫及其两个技能。`plugin/build/distributions/` 中的 `magma-lord.zip`、`manuscript.zip`、`skill-samples.zip` 是可选示例：将所选包内的目录合并到 `plugins/SpectrumMobs/`，然后执行 `/spectrummobs reload`。只安装 JAR 不会加载这些包，升级也不会自动删除服主原有的配置。
+
+如需自动刷怪，从 `spawner-samples.zip` 选择固定点、全世界或区域示例，修改世界名和坐标后放入 `plugins/SpectrumMobs/spawners/`。[刷怪规则](docs/SPAWNER_SPEC.md)说明了人数、附近上限和重启后的补位行为。
 
 ## 调试命令
 
@@ -55,8 +59,10 @@ Linux 或 macOS：
 /spectrummobs skill cancel <execution-uuid>
 /spectrummobs mob list
 /spectrummobs mob spawn spectrum:ember_guardian
-/spectrummobs mob kill spectrum:magma_lord <uuid>
+/spectrummobs mob kill spectrum:ember_guardian <uuid>
 /spectrummobs mob killall
+/spectrummobs spawner list
+/spectrummobs spawner info spectrum:forge_boss
 ```
 
 命令需要 `spectrummobs.admin` 权限。`skill cast` 和 `mob spawn` 只能由玩家执行，并以玩家当前位置作为上下文。
@@ -64,6 +70,8 @@ Linux 或 macOS：
 技能可以使用 `command.run("registered_id", target)` 执行配置白名单命令。`command.raw("...")` 默认关闭，开启 `commands.allow-raw` 后插件启动会警告服主。
 
 技能还支持实体生命/传送/速度/药水/移除、BossBar、记分板、受控方块投射物、附近玩家和最近实体查询，以及 `skill`、`caster`、`target`、`world`、`global` 变量作用域。
+
+三种方块投射物都可指定 `onHit = "命名空间:技能"`：命中子技能读取 `target`、`event.hitType` 和 `event.hitPosition`，可以在同一发射技能中区分挡弹与撞墙。可运行示例见[熔核君王](docs/BOSS_PACK.md)。
 
 技能 API 已统一为 `targeter.*`、`condition.*`、`mechanic.*`，使用同一份签名和运行时绑定快照。内置技能已迁移；旧顶层动作与条件成员不再支持。已有服务器的 `.sms` 文件需要按 [脚本 API](docs/SCRIPT_API.md) 更新。
 
@@ -77,7 +85,7 @@ Linux 或 macOS：
 
 怪物还可以使用威胁表、周期 `behavior`、`target-rules`、`damage-rules` 和掉落规则函数，让 `fn` 同时参与目标选择、伤害倍率和掉落概率计算。详细字段与运行时语义见 [威胁表、行为策略与规则计算器](docs/THREAT_BEHAVIOR_SPEC.md)。
 
-项目内置不依赖模型插件的原版熔核君王 Boss 套件，详见 [docs/BOSS_PACK.md](docs/BOSS_PACK.md)。
+可选的[熔核君王](docs/BOSS_PACK.md)和[遗文聚合体·缄言](docs/GLYPH_BOSS_SPEC.md)均可直接使用原版实体。旧版缄言去掉了文字环和真假分身，已有服务器的迁移步骤见对应文档。
 
 ## TabooLib 说明
 

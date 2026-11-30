@@ -1,0 +1,5 @@
+skill issue_loadout(gun: String, reserve: Number, attachments: List<String>, bullet_tier: Number = 1) {
+    if (mechanic.arsenal.equip_with(gun, reserve, attachments)) {
+        mechanic.arsenal.ammo_tier(bullet_tier)
+    }
+}

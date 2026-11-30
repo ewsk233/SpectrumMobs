@@ -44,7 +44,9 @@ dependencies {
     testRuntimeOnly("com.google.guava:guava:32.1.2-jre")
     testRuntimeOnly("org.joml:joml:1.10.5")
     testImplementation("org.mockito:mockito-core:4.11.0")
+    testImplementation("org.yaml:snakeyaml:2.2")
     implementation(project(":core"))
+    implementation(project(":api"))
     implementation(project(":script"))
 }
 
@@ -56,5 +58,20 @@ tasks.named<Jar>("jar") {
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     dependsOn(":core:classes", ":script:classes")
     from(project(":core").layout.buildDirectory.dir("classes/kotlin/main"))
+    from(project(":api").tasks.named("compileJava"))
     from(project(":script").layout.buildDirectory.dir("classes/kotlin/main"))
+}
+
+// 示例仅进入独立安装包与测试资源，不能进入插件的默认 mobs/skills 目录。
+val examplesDir = rootProject.file("examples")
+tasks.processTestResources {
+    from(examplesDir) { into("examples") }
+}
+for (pack in listOf("manuscript", "magma-lord", "skill-samples", "spawner-samples", "matrix-agent", "agent-smith")) {
+    val zip = tasks.register<Zip>("zip" + pack.split("-").joinToString("") { it.replaceFirstChar(Char::uppercase) }) {
+        from(examplesDir.resolve(pack))
+        archiveFileName.set("$pack.zip")
+        destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    }
+    tasks.assemble { dependsOn(zip) }
 }

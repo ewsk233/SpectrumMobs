@@ -61,6 +61,8 @@ class RuntimeEvaluator {
                 "attacker" -> receiver.attacker ?: RuntimeValue.NullValue
                 "cause" -> RuntimeValue.TextValue(receiver.cause)
                 "hand" -> RuntimeValue.TextValue(receiver.hand)
+                "hitType" -> RuntimeValue.TextValue(receiver.hitType)
+                "hitPosition" -> receiver.hitPosition ?: RuntimeValue.NullValue
                 else -> throw RuntimeEvaluationException("Event has no member '$name'")
             }
             is RuntimeValue.ListValue -> when (name) {

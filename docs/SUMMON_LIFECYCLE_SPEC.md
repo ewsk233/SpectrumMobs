@@ -47,7 +47,7 @@
 
 ## 生命周期
 
-`mechanic.mob.summon(id, at, count?, tag?, ignoreRejected?, lifetime?)` 的 `count` 默认为 1，要求为 `1..64` 的整数；不截断非法数量。YAML `summons.max-active` 继续限制单个主人同时拥有的全部召唤物。
+`mechanic.mob.summon(id, at, count?, tag?, ignoreRejected?, lifetime?, ringRadius?)` 的 `count` 默认为 1，要求为 `1..64` 的整数；不截断非法数量。默认所有成员在 `at` 生成。`ringRadius` 为 0 到 128 格的有限数，默认 0；多只且半径为正时，在同一高度从 X 正方向起沿水平圆周均布。单只始终位于 `at`。半径非法时在生成前报错。YAML `summons.max-active` 继续限制单个主人同时拥有的全部召唤物。
 
 `lifetime` 默认为 `0t`，表示不设置独立到期时间；正时长从实际召唤 tick 起计算。批次登记创建技能的效果所有权：
 
@@ -59,13 +59,11 @@
 
 YAML `summons.cleanup-on-death` 提供怪物服务的主人死亡清理策略，适用于未登记技能效果的直接平台召唤等情况；它不解除已登记执行资源的强制生命周期清理。
 
-## 临时标签与视觉
+## 临时标签
 
 `mechanic.entity.temporaryTag(entity, tag, duration)` 添加具有正时长的临时标签，登记技能效果所有权。并发技能各自持有租约，取消或到期只释放自己的租约；最后一个租约结束后移除标签。调用前已经存在的永久标签会保留。
 
 `mechanic.entity.addTag` 明确添加永久标签，即使存在临时租约也会保留它。`mechanic.entity.removeTag` 明确移除标签并结束该实体该标签的全部临时租约。业务中的永久标签不应该用临时标签替代。
-
-Display 模型附属实体绑定战斗实体主人，使用非持久实体并记录 `spectrummobs:visual_owner`。主人死亡、移除、区块或世界卸载及插件关闭时释放；启动和区块加载时检查孤儿视觉。模型不是地牢场景，不引入房间或副本管理。
 
 ## 技能示例
 
@@ -73,7 +71,7 @@ Display 模型附属实体绑定战斗实体主人，使用非持久实体并记
 skill break_cores {
     group = "ultimate"
     concurrency = "reject"
-    let batch = mechanic.mob.summon("spectrum:manuscript_core", caster.position, 3, tag = "core", ignoreRejected = true, lifetime = 6s)
+    let batch = mechanic.mob.summon("spectrum:manuscript_core", caster.position, 3, tag = "core", ignoreRejected = true, lifetime = 6s, ringRadius = 1.5)
     if (batch.success) {
         for player in targeter.players.within(caster.position, 32) {
             mechanic.message.send(player, "&c五秒内击破全部核心！")
@@ -101,10 +99,10 @@ skill break_cores {
 3. 将召唤返回数量的用途改为 `result.count`；完整生成判断使用 `result.success`。
 4. 将 Boss 关联实体的公共标签查询改为 `targeter.summons(caster, tag = "...")`；同一次机制必须保存并传递批次结果。
 5. 将等待后手动删除的临时状态改为 `mechanic.entity.temporaryTag`，并为短期机制配置 `lifetime`。
-6. 更新缄言的全部 `manuscript_*.sms`，同时更新伤害规则；它们共享同一套归属契约。迁移完成后执行 `/spectrummobs reload`，检查编译诊断。
+6. 依赖旧版默认圆形阵列的多只召唤应显式设置 `ringRadius = 1.5`。已有缄言请按[示例包迁移说明](GLYPH_BOSS_SPEC.md)同步更新，完成后执行 `/spectrummobs reload` 并检查诊断。
 
 ## 验证边界
 
 自动测试覆盖返回值类型、预期与异常拒绝、无重复召唤、部分失败回收、同主人多批次与不同主人隔离、真实死亡与程序清理、自然作用域释放、等待时阶段打断、主人与世界取消、到期、孤儿处理、重叠临时标签，以及直接执行终章脚本的零生成、部分生成、击破、移除和超时分支。内置技能与文档中的完整示例参与编译测试。
 
-这些测试使用抽象调度器和模拟服务器对象；真实服务器的事件顺序、Display 表现和不同 Minecraft 版本仍需要实服验收。
+这些测试使用抽象调度器和模拟服务器对象；真实服务器的事件顺序、实体碰撞和不同 Minecraft 版本仍需要实服验收。

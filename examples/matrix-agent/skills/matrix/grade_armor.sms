@@ -1,0 +1,3 @@
+skill grade_armor(slot: String, tier: Number) {
+    mechanic.arsenal.armor_tier(slot, tier)
+}

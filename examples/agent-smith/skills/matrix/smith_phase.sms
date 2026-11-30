@@ -1,0 +1,30 @@
+skill smith_phase {
+    group = "smith_phase"
+    concurrency = "replace"
+    mechanic.encounters.begin()
+    mechanic.encounters.clear_channel()
+    mechanic.arsenal.stop_fire()
+    mechanic.arsenal.aim(false)
+    if (phase == "replication" || phase == "last_call") {
+        mechanic.skills.signal(caster, "rifle", caster)
+        if (phase == "last_call") {
+            mechanic.encounters.hold(55t)
+            for unit in targeter.encounters.members() {
+                mechanic.skills.cast("matrix:smith_stand_down", unit, caster)
+                mechanic.entity.swing(unit, true)
+            }
+            mechanic.skills.cast("matrix:smith_transfer", caster, caster, final_call = true)
+        } else {
+            mechanic.encounters.hold(100t)
+            mechanic.skills.cast("matrix:smith_wave", caster, caster, first = true)
+        }
+        return
+    }
+    mechanic.encounters.hold(40t)
+    wait 8t
+    mechanic.encounters.reinforce(2, 0, 2, 1, true)
+    wait 16t
+    mechanic.encounters.reinforce(2, 0, 2, 1, true)
+    wait 50t
+    mechanic.skills.cast("matrix:smith_transfer", caster, caster, final_call = false)
+}

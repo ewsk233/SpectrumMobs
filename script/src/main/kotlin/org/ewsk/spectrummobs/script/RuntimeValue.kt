@@ -50,7 +50,9 @@ sealed interface RuntimeValue {
         val damage: Double = 0.0,
         val attacker: EntityValue? = null,
         val cause: String = "unknown",
-        val hand: String = "unknown"
+        val hand: String = "unknown",
+        val hitType: String = "none",
+        val hitPosition: PositionValue? = null
     ) : RuntimeValue
 
     data class ListValue(val values: List<RuntimeValue>) : RuntimeValue

@@ -2,6 +2,8 @@ package org.ewsk.spectrummobs
 
 import org.ewsk.spectrummobs.config.MobConfigReloadResult
 import org.ewsk.spectrummobs.config.MobConfigRepository
+import org.ewsk.spectrummobs.config.SpawnerRepository
+import org.ewsk.spectrummobs.spawner.SpawnerService
 import org.ewsk.spectrummobs.runtime.SkillRuntimeService
 import org.ewsk.spectrummobs.runtime.ProjectileService
 import org.ewsk.spectrummobs.skill.SkillFileRepository
@@ -18,7 +20,16 @@ import org.ewsk.spectrummobs.runtime.RuntimePolicyLoader
 import org.ewsk.spectrummobs.command.CommandPolicy
 import org.ewsk.spectrummobs.command.CommandPolicyLoader
 import org.ewsk.spectrummobs.integration.MobIntegrationFailure
-import org.ewsk.spectrummobs.integration.MobIntegrationRegistry
+import org.ewsk.spectrummobs.integration.ExternalMechanics
+import org.ewsk.spectrummobs.integration.BukkitMobApi
+import org.ewsk.spectrummobs.api.MobMechanics
+import org.ewsk.spectrummobs.api.MobPlacement
+import org.ewsk.spectrummobs.spawner.SpawnerGround
+import org.ewsk.spectrummobs.api.SpectrumMobsAPI
+import org.bukkit.event.server.PluginDisableEvent
+import org.bukkit.plugin.ServicePriority
+import taboolib.common.platform.event.SubscribeEvent
+import taboolib.platform.BukkitPlugin
 import org.ewsk.spectrummobs.i18n.SpectrumMobsI18n
 import org.ewsk.spectrummobs.script.ScriptApiBindings
 import org.ewsk.spectrummobs.script.RuntimeValue
@@ -31,9 +42,20 @@ import taboolib.common.platform.function.releaseResourceFolder
 import taboolib.common.platform.service.PlatformExecutor
 import taboolib.module.metrics.Metrics
 import java.io.File
-import org.ewsk.spectrummobs.visual.DisplayVisualService
 
 object SpectrumMobs : Plugin() {
+    private val mechanics = ExternalMechanics()
+    private val owner get() = BukkitPlugin.getProvidingPlugin(SpectrumMobs::class.java)
+
+    override fun onLoad() {
+        owner.server.servicesManager.register(MobMechanics::class.java, mechanics, owner, ServicePriority.Normal)
+        owner.server.servicesManager.register(MobPlacement::class.java, SpawnerGround, owner, ServicePriority.Normal)
+    }
+
+    @SubscribeEvent
+    private fun onProviderDisable(event: PluginDisableEvent) {
+        mechanics.unregister(event.plugin)
+    }
     lateinit var mobConfigs: MobConfigRepository
         private set
     lateinit var skillRuntime: SkillRuntimeService
@@ -42,6 +64,9 @@ object SpectrumMobs : Plugin() {
         private set
     lateinit var mobService: MobService
         private set
+    internal lateinit var spawners: SpawnerService
+        private set
+    internal fun spawnersIfReady() = if (::spawners.isInitialized) spawners else null
     lateinit var mobIntervals: MobIntervalService
         private set
     lateinit var mobBossBars: MobBossBarService
@@ -51,8 +76,6 @@ object SpectrumMobs : Plugin() {
     lateinit var mobThreats: MobThreatService
         private set
     lateinit var mobMovement: MobMovementService
-        private set
-    lateinit var visuals: DisplayVisualService
         private set
     lateinit var lifecyclePolicy: RuntimeLifecyclePolicy
         private set
@@ -93,9 +116,6 @@ object SpectrumMobs : Plugin() {
         mobConfigs = MobConfigRepository(File(dataFolder, "mobs"))
         mobThreats = MobThreatService()
         mobMovement = MobMovementService(mobConfigs) { owner -> mobThreats.top(owner) }
-        visuals = DisplayVisualService()
-        visuals.cleanupOrphans(org.bukkit.Bukkit.getWorlds().flatMap { it.entities })
-        MobIntegrationRegistry.register(visuals)
         skillRuntime = SkillRuntimeService(
             SkillFileRepository(File(dataFolder, "skills")),
             limits = runtimeLimits,
@@ -117,7 +137,9 @@ object SpectrumMobs : Plugin() {
                 scriptApiExtensions.forEach { it.invoke(this) }
             }
         )
+        skillRuntime.externalBindings = mechanics::bind
         mobTriggers = MobTriggerRouter(mobConfigs, skillRuntime, debugPolicy.traceSkills)
+        skillRuntime.onSignal = mobTriggers::signal
         mobIntervals = MobIntervalService(mobConfigs, mobTriggers)
         mobBossBars = MobBossBarService(mobConfigs)
         mobService = MobService(mobConfigs) { entity ->
@@ -146,18 +168,25 @@ object SpectrumMobs : Plugin() {
                 result.diagnostics.forEach(SpectrumMobsI18n::logConfigurationDiagnostic)
             }
         }
-        org.bukkit.Bukkit.getWorlds().flatMap { it.entities }.forEach(skillRuntime.summons::cleanupOrphan)
+        spawners = SpawnerService(SpawnerRepository(File(dataFolder, "spawners")), mobService, File(dataFolder, "spawner-state.dat"))
+        val spawnerReload = spawners.reload(mobConfigs.current())
+        spawnerReload.diagnostics.forEach(SpectrumMobsI18n::logConfigurationDiagnostic)
+        SpectrumMobsI18n.log("info-spawners-loaded", spawners.ids().size)
+        org.bukkit.Bukkit.getWorlds().flatMap { it.entities }.forEach {
+            skillRuntime.summons.cleanupOrphan(it)
+            spawners.loaded(it)
+        }
         mobIntervals.registerLoaded(runtimeTick)
         mobBossBars.registerLoaded(runtimeTick)
         mobMovement.registerLoaded()
         runtimeTask = submit(period = 1) {
             runtimeTick++
-            projectiles.tick(runtimeTick)
+            spawners.tick(runtimeTick)
             mobThreats.decay(runtimeTick)
             mobMovement.tick(runtimeTick)
-            visuals.tick(runtimeTick)
             mobIntervals.tick(runtimeTick)
             mobBossBars.tick(runtimeTick)
+            mechanics.tick()
             skillRuntime.tick(runtimeTick).forEach { event ->
                 if (event is org.ewsk.spectrummobs.script.RuntimeEvent.Failed) {
                     SpectrumMobsI18n.log("error-runtime-execution", event.executionId, event.message)
@@ -167,19 +196,17 @@ object SpectrumMobs : Plugin() {
                 }
             }
         }
+        owner.server.servicesManager.register(SpectrumMobsAPI::class.java, BukkitMobApi(mobConfigs, mobService), owner, ServicePriority.Normal)
         Metrics(35234, pluginVersion, Platform.BUKKIT)
         SpectrumMobsI18n.log("info-plugin-enabled")
     }
 
     override fun onDisable() {
         runtimeTask?.cancel()
+        if (::spawners.isInitialized) spawners.close()
         if (::projectiles.isInitialized) projectiles.clear()
         if (::mobThreats.isInitialized) mobThreats.clearAll()
         if (::mobMovement.isInitialized) mobMovement.clear()
-        if (::visuals.isInitialized) {
-            visuals.clear()
-            MobIntegrationRegistry.unregister(visuals.id)
-        }
         if (::mobBossBars.isInitialized) mobBossBars.clear()
         if (::skillRuntime.isInitialized) {
             skillRuntime.clearBossBars()

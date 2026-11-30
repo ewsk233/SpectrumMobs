@@ -1,0 +1,12 @@
+skill smith_issue_rifle(gun: String, attachments: List<String>, bullet_tier: Number, armor_tier: Number) {
+    requires !condition.hasTag(caster, "matrix.smith.rifle_issued")
+    if (mechanic.arsenal.equip_with(gun, 0, attachments)) {
+        mechanic.entity.addTag(caster, "matrix.smith.rifle_issued")
+        state.set("pursuit_rounds", 0)
+        mechanic.arsenal.ammo_tier(bullet_tier)
+        mechanic.arsenal.armor_tier("chest", armor_tier)
+        mechanic.arsenal.infinite_reserve(true)
+        mechanic.entity.rename(caster, "&2特工 &f史密斯")
+        mechanic.particles.line(caster.position, position.offset(caster.position, 0, 1.8, 0), COMPOSTER, 0.13)
+    }
+}
