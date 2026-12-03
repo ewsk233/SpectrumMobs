@@ -9,6 +9,8 @@ class RuntimeEffectRegistry(
     private val onFailure: (UUID, String, Exception) -> Unit = { _, _, _ -> }
 ) {
     private val owned = linkedMapOf<UUID, MutableMap<String, () -> Unit>>()
+    internal var inCleanup: Boolean = false
+        private set
 
     fun count(owner: UUID): Int = owned[owner]?.size ?: 0
 
@@ -49,6 +51,14 @@ class RuntimeEffectRegistry(
     }
 
     private fun runCleanup(owner: UUID, key: String, cleanup: () -> Unit) {
-        try { cleanup() } catch (error: Exception) { onFailure(owner, key, error) }
+        val wasCleaning = inCleanup
+        inCleanup = true
+        try {
+            cleanup()
+        } catch (error: Exception) {
+            onFailure(owner, key, error)
+        } finally {
+            inCleanup = wasCleaning
+        }
     }
 }

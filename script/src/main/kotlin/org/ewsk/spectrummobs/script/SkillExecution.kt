@@ -62,11 +62,14 @@ class SkillExecution internal constructor(
         private set
 
     val waitingUntilTick: Long? get() = resumeAtTick
+    // 调用方可以直接恢复或取消执行句柄，通知调度器把它从原等待桶移出。
+    internal var onWaitEnded: ((SkillExecution) -> Unit)? = null
 
     fun resume(currentTick: Long): ResumeResult {
         if (state == ExecutionState.WAITING) {
             val target = resumeAtTick ?: currentTick
             if (currentTick < target) return ResumeResult.NotReady()
+            onWaitEnded?.invoke(this)
             resumeAtTick = null
             state = ExecutionState.RUNNABLE
         }
@@ -148,6 +151,7 @@ class SkillExecution internal constructor(
 
     fun cancel(reason: String = "Execution cancelled") {
         if (state == ExecutionState.COMPLETED || state == ExecutionState.CANCELLED) return
+        if (state == ExecutionState.WAITING) onWaitEnded?.invoke(this)
         cancellationReason = reason
         state = ExecutionState.CANCELLED
         while (frames.isNotEmpty()) popFrame()

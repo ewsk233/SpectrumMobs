@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import org.ewsk.spectrummobs.core.OperationCode
 
 class CastingControlTest {
     private val registry = ScriptApiRegistry.default().toBuilder()
@@ -80,6 +81,56 @@ class CastingControlTest {
         assertIs<SkillStartResult.Rejected>(scheduler.start(replacement, "boss"))
         assertFalse(cleaned)
         assertEquals(ExecutionState.RUNNABLE, old.state)
+    }
+
+    @Test
+    fun cleanupCallbacksCanUseTheReleasedCapacityExceptForThePendingReplacement() {
+        val scheduler = SkillScheduler(RuntimeLimits(maxActiveExecutions = 2))
+        val parallel = skill("wait 100t")
+        val replace = skill("concurrency = \"replace\"\nwait 100t", "test:replace")
+        val first = started(scheduler.start(parallel, "old"))
+        started(scheduler.start(parallel, "old"))
+        lateinit var admitted: SkillStartResult
+        lateinit var refused: SkillStartResult
+        scheduler.effects.register(first.id, "on-remove") {
+            admitted = scheduler.start(parallel, "other")
+            refused = scheduler.start(parallel, "third")
+        }
+
+        val replacement = started(scheduler.start(replace, "old"))
+        val nested = started(admitted)
+        assertEquals(OperationCode.CAPACITY, assertIs<SkillStartResult.Rejected>(refused).code)
+        assertEquals(listOf(nested.id, replacement.id), scheduler.activeExecutions().map { it.id })
+    }
+
+    @Test
+    fun completedParentCanReplaceItsLastLinkedChildAtCapacity() {
+        val scheduler = SkillScheduler(RuntimeLimits(maxActiveExecutions = 2))
+        val parent = started(scheduler.start(skill(""), "owner"))
+        val old = started(scheduler.start(skill("wait 100t"), "owner", parent = parent.context))
+        scheduler.tick(0)
+        val replacement = started(scheduler.start(skill("concurrency = \"replace\""), "owner", parent = parent.context))
+        assertEquals(ExecutionState.CANCELLED, old.state)
+        assertEquals(listOf(parent.id, replacement.id), scheduler.executionInfos().map { it.id })
+        scheduler.tick(1)
+        assertTrue(scheduler.executionInfos().isEmpty())
+    }
+
+    @Test
+    fun cleanupCannotGiveNewEffectsToAnAlreadyReleasedScopeInTheSameReplacement() {
+        val scheduler = SkillScheduler(RuntimeLimits(maxActiveExecutions = 3))
+        val retained = skill("cleanupOnCancel = false\nwait 100t")
+        val released = started(scheduler.start(retained, "owner"))
+        val parent = started(scheduler.start(skill("wait 100t"), "owner"))
+        val child = started(scheduler.start(retained, "child", parent = parent.context))
+        scheduler.effects.register(child.id, "retained") {}
+        var disposed = false
+        scheduler.effects.register(parent.id, "cleanup") {
+            scheduler.effects.register(released.id, "late") { disposed = true }
+        }
+        val replacement = started(scheduler.start(skill("concurrency = \"replace\""), "owner"))
+        assertTrue(disposed)
+        assertEquals(listOf(parent.id, child.id, replacement.id), scheduler.executionInfos().map { it.id })
     }
 
     @Test
@@ -257,6 +308,122 @@ class CastingControlTest {
         scheduler.cancel(execution.id, "Manual interrupt")
         assertEquals(1, scheduler.tick(11).filterIsInstance<RuntimeEvent.Cancelled>().size)
         assertTrue(scheduler.tick(12).isEmpty())
+    }
+
+    @Test
+    fun dueWaitsBudgetContinuationsAndNewCastsKeepCreationOrder() {
+        val scheduler = SkillScheduler(RuntimeLimits(maxStepsPerResume = 1))
+        val calls = mutableListOf<String>()
+        val action = "mechanic.test.action()"
+        val child = skill(action, "test:child")
+        val impact = skill(action, "test:impact")
+        lateinit var actions: RuntimeActionRegistry
+        actions = RuntimeActionRegistry().register("mechanic.test.action") { context, _ ->
+            calls += "${context.currentTick} ${context.skillId}"
+            if (context.skillId == "test:budget" && context.currentTick == 9L) {
+                started(scheduler.start(child, "caster", actions = actions, parent = context))
+            }
+            RuntimeValue.UnitValue
+        }
+        fun cast(body: String, id: String) = started(scheduler.start(skill(body, id), "caster", actions = actions))
+        cast("wait 5t\n$action", "test:late")
+        cast("$action\n$action", "test:budget")
+        cast("wait 2t\n$action", "test:early")
+        scheduler.tick(0)
+        scheduler.tick(9) { started(scheduler.start(impact, "caster", actions = actions)) }
+        assertEquals(listOf("0 test:budget", "9 test:late", "9 test:budget", "9 test:early", "9 test:impact"), calls)
+        assertIs<RuntimeEvent.Completed>(scheduler.tick(9).single())
+        assertEquals("9 test:child", calls.last())
+        assertTrue(scheduler.executionInfos().isEmpty())
+        assertTrue(scheduler.tick(10).isEmpty())
+    }
+
+    @Test
+    fun volleysKeepTheirTicksAcrossAnInterruptAndAPhaseChange() {
+        val scheduler = SkillScheduler()
+        val volley = skill("""
+            wait 8t
+            mechanic.test.action()
+            wait 30t
+            mechanic.test.action()
+            wait 16t
+            wait 0t
+            mechanic.test.action()
+        """)
+        val calls = mutableMapOf<Long, MutableList<String>>()
+        val names = (1..32).map { "mob-$it" }
+        val actions = RuntimeActionRegistry().register("mechanic.test.action") { context, _ ->
+            calls.getOrPut(context.currentTick) { mutableListOf() }.add(context.casterKey)
+            if (context.currentTick == 38L && context.casterKey == names.first()) {
+                scheduler.interruptByCaster(names.last(), "interrupt during volley")
+            }
+            RuntimeValue.UnitValue
+        }
+        names.forEach { name ->
+            started(scheduler.start(volley, name, mapOf("phase" to RuntimeValue.TextValue("first")), actions))
+        }
+        for (tick in 0L..54L) {
+            scheduler.tick(tick) {
+                if (tick == 38L) scheduler.cancelForPhaseChange(names[1], "first")
+            }
+        }
+        val survivors = names.dropLast(1) - names[1]
+        assertEquals(mapOf(8L to names, 38L to survivors, 54L to survivors), calls)
+        assertTrue(scheduler.executionInfos().isEmpty())
+    }
+
+    @Test
+    fun aSingleDueQueueKeepsOrderAfterLateInsertionOrMiddleCancellation() {
+        for (lateInsertion in listOf(false, true)) {
+            val scheduler = SkillScheduler()
+            val sameTick = skill("wait 5t")
+            val first = started(scheduler.start(if (lateInsertion) skill("wait 2t\nwait 3t") else sameTick, "one"))
+            val expected = mutableListOf(first)
+            for (caster in 2..5) expected.add(started(scheduler.start(sameTick, caster.toString())))
+            scheduler.tick(0)
+            scheduler.tick(2)
+            if (!lateInsertion) scheduler.cancel(expected.removeAt(1).id)
+            val completed = scheduler.tick(5).filterIsInstance<RuntimeEvent.Completed>()
+            assertEquals(expected.map { it.id }, completed.map { it.executionId })
+        }
+    }
+
+    @Test
+    fun casterReferencesFollowTheOldestSurvivingOwnerAndCanBeIteratedDuringCleanup() {
+        val scheduler = SkillScheduler()
+        val first = RuntimeValue.EntityValue("same", currentHealth = 12.0)
+        val other = RuntimeValue.EntityValue("other")
+        val newer = first.copy(currentHealth = 6.0)
+        val waiting = skill("wait 100t")
+        val effect = started(scheduler.start(skill(""), "owner-1", mapOf("caster" to first)))
+        scheduler.effects.register(effect.id, "projectile") {}
+        started(scheduler.start(waiting, other.id, mapOf("caster" to other)))
+        started(scheduler.start(waiting, newer.id, mapOf("caster" to newer)))
+        started(scheduler.start(skill(""), "no-entity", mapOf("caster" to RuntimeValue.NullValue)))
+        scheduler.tick(0)
+        val snapshot = scheduler.casterReferences()
+        assertEquals(listOf(first, other), snapshot)
+        scheduler.effects.release(effect.id, "projectile")
+        assertEquals(listOf(other, newer), scheduler.casterReferences())
+        scheduler.casterReferences().forEach { scheduler.cancelByCaster(it.id) }
+        assertEquals(listOf(first, other), snapshot)
+        assertTrue(scheduler.casterReferences().isEmpty())
+        assertTrue(scheduler.executionInfos().isEmpty())
+    }
+
+    @Test
+    fun directExecutionHandlesCanWakeOrCancelAScheduledWait() {
+        val scheduler = SkillScheduler()
+        val waiting = skill("wait 100t")
+        val cancelled = started(scheduler.start(waiting, "one"))
+        val resumed = started(scheduler.start(waiting, "two"))
+        scheduler.tick(0)
+        cancelled.cancel("manual")
+        assertIs<ResumeResult.Completed>(resumed.resume(100))
+        val events = scheduler.tick(1)
+        assertEquals(resumed.id, events.filterIsInstance<RuntimeEvent.Completed>().single().executionId)
+        assertEquals(cancelled.id, events.filterIsInstance<RuntimeEvent.Cancelled>().single().executionId)
+        assertTrue(scheduler.tick(100).isEmpty())
     }
 
     private fun skill(body: String, id: String = "spectrum:test"): TypedSkill =

@@ -1,5 +1,6 @@
 package org.ewsk.spectrummobs.script
 
+import java.util.TreeMap
 import java.util.UUID
 import org.ewsk.spectrummobs.core.OperationCode
 
@@ -20,10 +21,13 @@ sealed interface RuntimeEvent {
 
 class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
     private data class CooldownKey(val skillId: String, val casterKey: String)
-    private data class Scope(
+    private data class CastingGroup(val casterKey: String, val name: String)
+    private class Scope(
         val execution: SkillExecution,
         val linkedToParent: Boolean,
         val startedAt: Long,
+        val order: Long,
+        val castingGroup: CastingGroup,
         var terminalState: ExecutionState? = null,
         var reason: String? = null
     ) {
@@ -31,10 +35,62 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         val context get() = execution.context
         val policy get() = execution.skill.casting
         val state get() = terminalState ?: execution.state
+        var queue: ResumeQueue? = null
+        var queueIndex = 0
+    }
+
+    private class ResumeQueue(val dueTick: Long? = null) {
+        private val entries = ArrayList<Scope>()
+        private var inCreationOrder = true
+        val isEmpty get() = entries.isEmpty()
+
+        fun add(scope: Scope) {
+            if (entries.isNotEmpty() && entries.last().order > scope.order) inCreationOrder = false
+            scope.queue = this
+            scope.queueIndex = entries.size
+            entries.add(scope)
+        }
+
+        fun remove(scope: Scope) {
+            // 用尾项补位，打断长等待时只改两个位置。出队时恢复创建顺序。
+            val last = entries.removeAt(entries.lastIndex)
+            if (last !== scope) {
+                entries[scope.queueIndex] = last
+                last.queueIndex = scope.queueIndex
+                inCreationOrder = false
+            }
+            scope.queue = null
+        }
+
+        fun merge(other: ResumeQueue) {
+            entries.addAll(other.entries)
+            inCreationOrder = false
+        }
+
+        fun take(): List<Scope> {
+            if (!inCreationOrder) entries.sortWith { first, second -> first.order.compareTo(second.order) }
+            for (scope in entries) {
+                scope.queue = null
+                scope.execution.onWaitEnded = null
+            }
+            return entries
+        }
     }
 
     private val executions = linkedMapOf<UUID, SkillExecution>()
     private val scopes = linkedMapOf<UUID, Scope>()
+    private val scopesByGroup = mutableMapOf<CastingGroup, MutableSet<Scope>>()
+    private val casters = CasterReferenceIndex()
+    private var runnable = ResumeQueue()
+    private val waitingByTick = TreeMap<Long, ResumeQueue>()
+    private var lastWaitQueue: ResumeQueue? = null
+    private var nextOrder = 0L
+    private val pendingReplacementParents = mutableListOf<UUID?>()
+    private val onExternalWake: (SkillExecution) -> Unit = { execution ->
+        val scope = scopes.getValue(execution.id)
+        unschedule(scope)
+        runnable.add(scope)
+    }
     private val children = mutableMapOf<UUID, MutableSet<UUID>>()
     private val pendingEvents = mutableListOf<RuntimeEvent>()
     private val cooldowns = mutableMapOf<CooldownKey, Long>()
@@ -58,8 +114,7 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         it.context === parent && (it.terminalState == null || it.terminalState == ExecutionState.COMPLETED)
     } == true
     fun activeExecutions(): List<SkillExecution> = executions.values.toList()
-    fun casterReferences(): List<RuntimeValue.EntityValue> =
-        scopes.values.mapNotNull { it.context.caster as? RuntimeValue.EntityValue }.distinctBy { it.id }
+    fun casterReferences(): List<RuntimeValue.EntityValue> = casters.snapshot()
 
     fun executionInfos(): List<SkillExecutionInfo> = scopes.values.map { scope ->
         val execution = scope.execution
@@ -115,26 +170,42 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
             val readyAt = cooldowns[key] ?: 0L
             if (currentTick < readyAt) return SkillStartResult.Rejected("Skill is on cooldown; wait ${readyAt - currentTick} ticks", OperationCode.COOLDOWN)
 
-            val ancestors = if (parent != null && linkedToParent) ancestors(parent.executionId) else emptySet()
-            val conflicts = scopes.values.filter {
-                it.id !in ancestors && it.context.casterKey == casterKey && it.policy.group == skill.casting.group && isBusy(it.id)
-            }.map { it.id }
-            if (skill.casting.concurrency == CastingConcurrency.REJECT && conflicts.isNotEmpty()) {
-                return SkillStartResult.Rejected("Casting group is already active: ${skill.casting.group}", OperationCode.GROUP_BUSY)
+            val group = CastingGroup(casterKey, skill.casting.group)
+            val linkedParent = parent?.takeIf { linkedToParent }
+            val replaced = when (skill.casting.concurrency) {
+                CastingConcurrency.PARALLEL -> emptySet()
+                CastingConcurrency.REJECT -> {
+                    if (conflicts(group, linkedParent).any()) {
+                        return SkillStartResult.Rejected("Casting group is already active: ${group.name}", OperationCode.GROUP_BUSY)
+                    }
+                    emptySet()
+                }
+                CastingConcurrency.REPLACE -> linkedSubtree(conflicts(group, linkedParent).asIterable())
             }
-            val replaced = if (skill.casting.concurrency == CastingConcurrency.REPLACE) linkedSubtree(conflicts) else emptySet()
-            if (projectedScopeCount(replaced) + 1 > limits.maxActiveExecutions) {
+            if (!hasCapacity(replaced, linkedParent)) {
                 return SkillStartResult.Rejected("Maximum active skill scopes reached: ${limits.maxActiveExecutions}", OperationCode.CAPACITY)
             }
-            if (replaced.isNotEmpty()) cancelScopes(replaced, "Replaced by skill ${skill.id}")
+            if (replaced.isNotEmpty()) {
+                // 清理回调可能再次施法。预留容量，并在换掉最后一个联动子技能时暂时保留父作用域。
+                pendingReplacementParents.add(linkedParent?.executionId)
+                try {
+                    cancelScopes(replaced, "Replaced by skill ${skill.id}")
+                } finally {
+                    pendingReplacementParents.removeAt(pendingReplacementParents.lastIndex)
+                }
+            }
             // 替换过程可能触发平台回调，再次确认父实例仍然可用。
-            if (parent != null && linkedToParent && !acceptsChildren(parent)) {
+            if (linkedParent != null && !acceptsChildren(linkedParent)) {
                 return SkillStartResult.Rejected("Parent skill execution was cancelled during replacement", OperationCode.PARENT_INACTIVE)
             }
             val execution = SkillExecution(id, skill, context, limits)
-            scopes[id] = Scope(execution, parent != null && linkedToParent, currentTick)
+            val scope = Scope(execution, linkedParent != null, currentTick, nextOrder++, group)
+            scopes[id] = scope
             executions[id] = execution
-            if (parent != null && linkedToParent) children.getOrPut(parent.executionId) { linkedSetOf() }.add(id)
+            scopesByGroup.getOrPut(group) { linkedSetOf() }.add(scope)
+            casters.add(scope.order, context.caster)
+            runnable.add(scope)
+            if (linkedParent != null) children.getOrPut(linkedParent.executionId) { linkedSetOf() }.add(id)
             if (cooldownTicks > 0) cooldowns[key] = if (Long.MAX_VALUE - currentTick < cooldownTicks) Long.MAX_VALUE else currentTick + cooldownTicks
             return SkillStartResult.Started(execution)
         } catch (error: RuntimeEvaluationException) {
@@ -146,27 +217,35 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         require(tick >= currentTick) { "Runtime tick cannot move backwards" }
         currentTick = tick
         beforeResume()
+        val batch = takeRunnable(tick)
+        if (batch.isEmpty()) return drainEvents()
         val events = mutableListOf<RuntimeEvent>()
         events += drainEvents()
-        executions.values.toList().forEach { execution ->
-            if (executions[execution.id] !== execution) return@forEach
+        batch.forEach { scope ->
+            val execution = scope.execution
+            if (scope.terminalState != null) return@forEach
             val result = execution.resume(tick)
             // 同步事件或替换可能在一次动作内部取消当前实例，不能再把它标记为完成。
-            if (executions[execution.id] !== execution) return@forEach
+            if (scope.terminalState != null) return@forEach
             when (result) {
-                is ResumeResult.NotReady -> Unit
-                is ResumeResult.Suspended -> events += RuntimeEvent.Suspended(execution.id, result.resumeAtTick, result.steps)
-                is ResumeResult.BudgetYielded -> events += RuntimeEvent.BudgetYielded(execution.id, result.steps)
+                is ResumeResult.NotReady -> waitUntil(scope, checkNotNull(execution.waitingUntilTick))
+                is ResumeResult.Suspended -> {
+                    waitUntil(scope, result.resumeAtTick)
+                    events += RuntimeEvent.Suspended(execution.id, result.resumeAtTick, result.steps)
+                }
+                is ResumeResult.BudgetYielded -> {
+                    runnable.add(scope)
+                    events += RuntimeEvent.BudgetYielded(execution.id, result.steps)
+                }
                 is ResumeResult.Completed -> {
                     executions.remove(execution.id)
-                    scopes[execution.id]?.terminalState = ExecutionState.COMPLETED
+                    scope.terminalState = ExecutionState.COMPLETED
                     events += RuntimeEvent.Completed(execution.id, result.steps)
                     prune(execution.id)
                 }
                 is ResumeResult.Cancelled -> cancelExecution(execution.id, result.reason)
                 is ResumeResult.Failed -> {
                     executions.remove(execution.id)
-                    val scope = scopes[execution.id] ?: return@forEach
                     scope.terminalState = ExecutionState.FAILED
                     scope.reason = result.message
                     val location = execution.currentLocation
@@ -179,6 +258,36 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         }
         events += drainEvents()
         return events
+    }
+
+    private fun takeRunnable(tick: Long): List<Scope> {
+        // 冻结本批次，动作中新建或用完步数的实例留给下一轮。
+        var batch = if (runnable.isEmpty) null else runnable.also { runnable = ResumeQueue() }
+        while (waitingByTick.isNotEmpty() && waitingByTick.firstKey() <= tick) {
+            val due = waitingByTick.pollFirstEntry().value
+            if (due === lastWaitQueue) lastWaitQueue = null
+            if (batch == null) batch = due else batch.merge(due)
+        }
+        return batch?.take().orEmpty()
+    }
+
+    private fun waitUntil(scope: Scope, due: Long) {
+        val last = lastWaitQueue
+        val queue = if (last != null && last.dueTick == due) last else {
+            waitingByTick.getOrPut(due) { ResumeQueue(due) }.also { lastWaitQueue = it }
+        }
+        queue.add(scope)
+        scope.execution.onWaitEnded = onExternalWake
+    }
+
+    private fun unschedule(scope: Scope) {
+        val queue = scope.queue ?: return
+        queue.remove(scope)
+        scope.execution.onWaitEnded = null
+        if (queue.dueTick != null && queue.isEmpty) {
+            waitingByTick.remove(queue.dueTick)
+            if (queue === lastWaitQueue) lastWaitQueue = null
+        }
     }
 
     fun cancel(executionId: UUID, reason: String = "Execution cancelled"): Boolean = cancelExecution(executionId, reason).isNotEmpty()
@@ -236,19 +345,20 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
         // 先终止整个子树，再清理资源，防止清理回调重新启动被取消的父实例。
         selected.forEach { scope ->
             executions.remove(scope.id)
+            unschedule(scope)
             scope.execution.cancel(reason)
             scope.terminalState = ExecutionState.CANCELLED
             scope.reason = reason
             pendingEvents += RuntimeEvent.Cancelled(scope.id, reason)
+            prune(scope.id)
         }
         selected.asReversed().forEach { scope ->
             if (forceCleanup || scope.policy.cleanupOnCancel) effects.cleanup(scope.id)
-            prune(scope.id)
         }
         return selected.map { it.id }
     }
 
-    private fun linkedSubtree(roots: Collection<UUID>): Set<UUID> {
+    private fun linkedSubtree(roots: Iterable<UUID>): Set<UUID> {
         val found = linkedSetOf<UUID>()
         fun visit(id: UUID) {
             if (id !in scopes || !found.add(id)) return
@@ -270,21 +380,39 @@ class SkillScheduler(private val limits: RuntimeLimits = RuntimeLimits()) {
 
     private fun isBusy(id: UUID): Boolean = id in executions || children[id]?.any(::isBusy) == true
 
-    private fun projectedScopeCount(cancelled: Set<UUID>): Int {
+    private fun conflicts(group: CastingGroup, parent: RuntimeContext?): Sequence<UUID> {
+        val members = scopesByGroup[group] ?: return emptySequence()
+        val exempt = parent?.let { ancestors(it.executionId) }.orEmpty()
+        return members.asSequence().map { it.id }.filter { it !in exempt && isBusy(it) }
+    }
+
+    private fun hasCapacity(cancelled: Set<UUID>, linkedParent: RuntimeContext?): Boolean {
+        val limit = limits.maxActiveExecutions - pendingReplacementParents.size
+        if (scopes.size < limit) return true
+        // 普通启动直接使用作用域数。清理回调期间，已释放的作用域可能还没走到 prune。
+        if (cancelled.isEmpty() && !effects.inCleanup) return false
         val retained = mutableMapOf<UUID, Boolean>()
         fun remains(id: UUID): Boolean = retained.getOrPut(id) {
             val scope = scopes.getValue(id)
             val active = id in executions && id !in cancelled
             val retainedEffects = effects.count(id) > 0 && (id !in cancelled || !scope.policy.cleanupOnCancel)
-            active || retainedEffects || children[id]?.any(::remains) == true
+            active || retainedEffects || id == linkedParent?.executionId || id in pendingReplacementParents ||
+                children[id]?.any(::remains) == true
         }
-        return scopes.keys.count(::remains)
+        // 正常满员时只需释放一个名额，检查本次替换的子树即可。
+        if (!effects.inCleanup && scopes.size == limit) return cancelled.any { !remains(it) }
+        return scopes.keys.count(::remains) < limit
     }
 
     private fun prune(id: UUID) {
         val scope = scopes[id] ?: return
         if (id in executions || effects.count(id) > 0 || !children[id].isNullOrEmpty()) return
+        if (scope.terminalState == ExecutionState.COMPLETED && id in pendingReplacementParents) return
         scopes.remove(id)
+        val members = scopesByGroup.getValue(scope.castingGroup)
+        members.remove(scope)
+        if (members.isEmpty()) scopesByGroup.remove(scope.castingGroup)
+        casters.remove(scope.order, scope.context.caster)
         children.remove(id)
         if (scope.linkedToParent) scope.context.parentExecutionId?.let { parent ->
             children[parent]?.remove(id)
