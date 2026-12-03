@@ -13,6 +13,7 @@ import org.bukkit.attribute.Attribute
 import org.bukkit.entity.Entity
 import org.bukkit.entity.LivingEntity
 import org.bukkit.entity.Player
+import org.bukkit.entity.Projectile
 import org.bukkit.potion.PotionEffect
 import org.bukkit.potion.PotionEffectType
 import org.bukkit.util.Vector
@@ -93,6 +94,7 @@ class SkillRuntimeService(
     private val bossbars = linkedMapOf<BossBarKey, ActiveBossBar>()
     val summons = SummonService(summonMob)
     private val temporaryTags = TemporaryTagService()
+    internal val targetMemory = TargetMemory()
     private var baseApi = createActions()
     internal var externalBindings: (ScriptApiBindings) -> ScriptApiBindings = { it }
     @Volatile
@@ -159,6 +161,7 @@ class SkillRuntimeService(
     }
 
     fun tick(tick: Long): List<RuntimeEvent> {
+        targetMemory.expire(tick)
         // 事件之外再按已持有的实体引用兜底，兼容缺少移除事件的平台。
         scheduler.casterReferences().forEach { value ->
             val entity = value.origin as? Entity ?: return@forEach
@@ -186,8 +189,10 @@ class SkillRuntimeService(
         return events
     }
 
-    fun cancelByCaster(caster: Entity, reason: String): Int =
-        scheduler.cancelByCaster(caster.uniqueId.toString(), reason).size
+    fun cancelByCaster(caster: Entity, reason: String): Int {
+        targetMemory.forgetOwner(caster.uniqueId)
+        return scheduler.cancelByCaster(caster.uniqueId.toString(), reason).size
+    }
 
     fun interruptSkills(caster: Entity) {
         scheduler.interruptByCaster(caster.uniqueId.toString(), "Caster interrupted")
@@ -199,7 +204,10 @@ class SkillRuntimeService(
             org.bukkit.Bukkit.getEntity(id)?.let(MobIdentity::isLifecycleRetained) == true
         }.size
 
-    fun cancelAll(reason: String): Int = scheduler.cancelAll(reason).size
+    fun cancelAll(reason: String): Int {
+        targetMemory.clear()
+        return scheduler.cancelAll(reason).size
+    }
 
     fun activeSkills(): List<SkillExecutionInfo> = scheduler.executionInfos()
 
@@ -384,6 +392,28 @@ class SkillRuntimeService(
         .bind("targeter.players.within") { context, arguments -> nearbyEntities(context, arguments, playersOnly = true) }
         .bind("targeter.players.nearestCombat") { context, arguments ->
             nearbyEntities(context, arguments, playersOnly = true, combatOnly = true).values.firstOrNull() ?: RuntimeValue.NullValue
+        }
+        .bind("targeter.players.combatSource") { context, arguments ->
+            val source = (argument(arguments, "source", 0) as? RuntimeValue.EntityValue)?.origin as? Entity
+                ?: return@bind RuntimeValue.NullValue
+            val owner = (context.caster as? RuntimeValue.EntityValue)?.origin as? Entity ?: return@bind RuntimeValue.NullValue
+            if (!isAvailable(owner) || source.world.uid != owner.world.uid) return@bind RuntimeValue.NullValue
+            val player = (if (source is Projectile) source.shooter else source) as? Player
+            player?.takeIf { isAvailable(it) && isCombatPlayer(it) && it.world.uid == owner.world.uid }
+                ?.let(::toRuntimeEntity) ?: RuntimeValue.NullValue
+        }
+        .bind("targeter.memory.entity") { context, _ ->
+            rememberedTarget(context)?.let(::toRuntimeEntity) ?: RuntimeValue.NullValue
+        }
+        .bind("condition.memory.matches") { context, arguments ->
+            val target = argument(arguments, "target", 0) as? RuntimeValue.EntityValue
+            RuntimeValue.BooleanValue(target != null && rememberedTarget(context)?.uniqueId?.toString() == target.id)
+        }
+        .bind("mechanic.memory.remember") { context, arguments ->
+            val target = (argument(arguments, "target", 0) as? RuntimeValue.EntityValue)?.origin as? Entity
+            val duration = argument(arguments, "duration", 1).asDurationTicks()
+            val owner = (context.caster as? RuntimeValue.EntityValue)?.origin as? Entity
+            RuntimeValue.BooleanValue(owner != null && targetMemory.remember(owner, target, duration, context.currentTick))
         }
         .bind("condition.isCombatPlayer") { context, arguments ->
             RuntimeValue.BooleanValue(isCombatPlayer(context.resolveEntity(argument(arguments, "entity", 0))?.origin as? Entity))
@@ -976,7 +1006,8 @@ class SkillRuntimeService(
         return point.distanceSquared(closest)
     }
 
-    private fun isAvailable(entity: Entity): Boolean = entity.isValid && !entity.isDead && (entity !is Player || entity.isOnline)
+    private fun rememberedTarget(context: RuntimeContext): Entity? =
+        ((context.caster as? RuntimeValue.EntityValue)?.origin as? Entity)?.let { targetMemory.get(it, context.currentTick) }
 
     private fun isCombatPlayer(entity: Entity?) =
         entity is Player && (entity.gameMode == GameMode.SURVIVAL || entity.gameMode == GameMode.ADVENTURE)

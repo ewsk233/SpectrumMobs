@@ -1,0 +1,10 @@
+skill agent_attention(memory: Duration = 8s) {
+    requires event.name == "damaged" || targeter.memory.entity() != null
+    if (event.name == "damaged") {
+        let shooter = targeter.players.combatSource(event.attacker)
+        if (event.damage > 0 && shooter != null) { mechanic.memory.remember(shooter, memory) }
+        return
+    }
+    let focus = targeter.players.combatSource(targeter.memory.entity())
+    if (focus != null && condition.arsenal.clear_shot(focus)) { mechanic.memory.remember(focus, memory) }
+}

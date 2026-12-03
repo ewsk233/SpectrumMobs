@@ -20,6 +20,10 @@
 
 黑客特工的 `matrix/trace_intruder.sms` 使用 SpectrumArsenal 注册的 `mechanic.arsenal.infinite_reserve(true)` 开启无限备弹。设为 `false` 可在下次换弹时恢复消耗有限备弹。该设置属于施法怪物，外部插件可通过同一注册接口提供自己的动作。
 
+可选包 `examples/matrix-agent` 的手枪和步枪特工分别在 28、30 格内主动发现玩家。玩家从侦测圈外造成有效伤害也能触发 `events.damaged`。其中 `matrix:agent_attention` 记录最近的攻击者，`matrix:agent_retarget` 在换人时打断当前武器技能，再启动该怪物 YAML 中的 `weapon_skill`。同一玩家连续命中只续期，附近的其他玩家不会抢走目标。
+
+记忆时长取自 `agent_attention.sms` 的 `memory` 参数，默认 `8s`。两份怪物 YAML 的 `observe_target` 每 `8t` 检查一次当前目标的有效射线，射线畅通就续期。失去射线后连续 8 秒没有再次受击，特工会恢复普通巡逻选敌。反击时有射线就原地瞄准，手枪首发等 18 tick，步枪连发前等 16 tick。射线受阻时再按武器脚本尝试有安全落点且能射击的位置，找不到就留在原地，后续行为周期会重试。
+
 示例特工还在配枪后调用 `mechanic.arsenal.ammo_tier(bullet_tier)`，并在穿戴护具后调用 `mechanic.arsenal.armor_tier(slot, tier)`。弹级和各部位甲级由怪物 YAML 的 `events.spawn` 传入。护具材质使用 `equipment` 声明，一个怪物可以为多个槽位分别调用 `matrix:grade_armor`。
 
 扩展插件编译时引用 `api/build/libs/SpectrumMobs-<版本>-api.jar`，服务端安装 `SpectrumMobs-<版本>.jar`。`org.ewsk.spectrummobs.api.MobMechanics` 是主线程 Bukkit 服务，公开签名仅用 Java 和 Bukkit 类型。扩展在 `plugin.yml` 声明 `depend` 或 `softdepend`，在 `onLoad` 注册，SpectrumMobs 初次编译地图技能时就能解析它。

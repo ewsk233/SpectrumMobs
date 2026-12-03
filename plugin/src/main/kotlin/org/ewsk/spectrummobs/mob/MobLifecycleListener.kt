@@ -1,9 +1,12 @@
 package org.ewsk.spectrummobs.mob
 
 import org.bukkit.Bukkit
-import org.bukkit.event.entity.EntityDeathEvent
-import org.bukkit.event.entity.EntityChangeBlockEvent
 import org.bukkit.entity.Entity
+import org.bukkit.event.entity.EntityChangeBlockEvent
+import org.bukkit.event.entity.EntityDeathEvent
+import org.bukkit.event.entity.EntityEvent
+import org.bukkit.event.player.PlayerChangedWorldEvent
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.world.ChunkLoadEvent
 import org.bukkit.event.world.ChunkUnloadEvent
 import org.bukkit.event.world.EntitiesLoadEvent
@@ -53,6 +56,7 @@ object MobLifecycleListener {
     }
 
     private fun unloading(entities: List<Entity>) {
+        entities.forEach(SpectrumMobs.skillRuntime.targetMemory::forgetEntity)
         SpectrumMobs.spawnersIfReady()?.let { service -> entities.forEach(service::unloading) }
         entities.forEach { SpectrumMobs.projectiles.remove(it.uniqueId) }
         val unloadingEntities = entities.associateBy(Entity::getUniqueId)
@@ -77,6 +81,7 @@ object MobLifecycleListener {
 
     @SubscribeEvent
     fun onEntityDeath(event: EntityDeathEvent) {
+        SpectrumMobs.skillRuntime.targetMemory.forgetEntity(event.entity)
         SpectrumMobs.spawnersIfReady()?.removed(event.entity)
         SpectrumMobs.skillRuntime.summons.onDeath(event.entity)
         SpectrumMobs.mobService.cleanupSummons(event.entity, force = true)
@@ -94,6 +99,7 @@ object MobLifecycleListener {
     @SubscribeEvent(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onWorldUnload(event: WorldUnloadEvent) {
         if (event.isCancelled) return
+        SpectrumMobs.skillRuntime.targetMemory.forgetWorld(event.world.uid)
         SpectrumMobs.spawnersIfReady()?.let { service -> event.world.entities.forEach(service::unloading) }
         SpectrumMobs.skillRuntime.summons.cleanupWorld(event.world.uid)
         SpectrumMobs.mobService.cleanupSummonsInWorld(event.world.uid)
@@ -124,4 +130,15 @@ object MobLifecycleListener {
         if (!SpectrumMobs.skillRuntime.lifecyclePolicy.cancelOnCasterDespawn || retained) return
         SpectrumMobs.skillRuntime.cancelByCaster(entity, "Caster removed from the world")
     }
+
+    @SubscribeEvent(bind = "org.bukkit.event.entity.EntityRemoveEvent", priority = EventPriority.MONITOR)
+    fun onRememberedEntityRemoved(event: OptionalEvent) {
+        SpectrumMobs.skillRuntime.targetMemory.forgetEntity(event.get<EntityEvent>().entity)
+    }
+
+    @SubscribeEvent
+    fun onPlayerQuit(event: PlayerQuitEvent) = SpectrumMobs.skillRuntime.targetMemory.forgetEntity(event.player)
+
+    @SubscribeEvent
+    fun onPlayerChangedWorld(event: PlayerChangedWorldEvent) = SpectrumMobs.skillRuntime.targetMemory.forgetEntity(event.player)
 }

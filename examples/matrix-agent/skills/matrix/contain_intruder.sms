@@ -1,8 +1,11 @@
+import "matrix:agent_target" as contact
+
 skill contain_intruder {
-    group = "agent_containment"
+    group = "agent_weapon"
     concurrency = "reject"
-    let victim = targeter.players.nearestCombat(caster.position, 30)
-    if (!condition.isCombatPlayer(victim)) {
+    let victim = contact.choose(caster.position, 30)
+    let tracking = condition.memory.matches(victim)
+    if (!contact.engaged(caster, victim, tracking)) {
         return
     }
     mechanic.arsenal.infinite_reserve(true)
@@ -12,7 +15,7 @@ skill contain_intruder {
         mechanic.sound.play(victim, "entity.enderman.teleport", 0.65, 0.7)
         mechanic.particles.circle(caster.position, SOUL, 0.8, 12)
         wait 8t
-        if (!condition.isCombatPlayer(victim) || !condition.distanceBelow(caster, victim, 32)) {
+        if (!contact.engaged(caster, victim, tracking)) {
             return
         }
         if (!condition.arsenal.clear_shot(victim)) {
@@ -28,7 +31,7 @@ skill contain_intruder {
     mechanic.actionbar.show(victim, "&c[封锁指令] &7步枪正在瞄准你。")
     mechanic.arsenal.aim(true)
     wait 16t
-    if (!condition.isCombatPlayer(victim) || !condition.distanceBelow(caster, victim, 32) || !condition.arsenal.clear_shot(victim)) {
+    if (!contact.engaged(caster, victim, tracking) || !condition.arsenal.clear_shot(victim)) {
         mechanic.arsenal.aim(false)
         return
     }

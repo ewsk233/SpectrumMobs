@@ -34,6 +34,8 @@ class ScriptApiRegistry private constructor(
             function("targeter.self", emptyList(), ScriptType.Entity)
             function("targeter.target", emptyList(), ScriptType.Entity)
             function("targeter.attacker", emptyList(), ScriptType.Entity)
+            function("targeter.memory.entity", emptyList(), ScriptType.Entity)
+            function("targeter.players.combatSource", listOf(FunctionParameter("source", ScriptType.Entity)), ScriptType.Player)
             function("targeter.threat.top", emptyList(), ScriptType.Entity)
             function("targeter.threat.list", emptyList(), ScriptType.ListType(ScriptType.Entity))
             function(
@@ -93,6 +95,7 @@ class ScriptApiRegistry private constructor(
             function("condition.not", listOf(FunctionParameter("value", ScriptType.Boolean)), ScriptType.Boolean)
             function("condition.isPlayer", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
             function("condition.isCombatPlayer", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
+            function("condition.memory.matches", listOf(FunctionParameter("target", ScriptType.Entity)), ScriptType.Boolean)
             function("condition.isLiving", listOf(FunctionParameter("entity", ScriptType.Entity)), ScriptType.Boolean)
             function("condition.healthBelow", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("threshold", ScriptType.Numeric)), ScriptType.Boolean)
             function("condition.healthAbove", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("threshold", ScriptType.Numeric)), ScriptType.Boolean)
@@ -168,6 +171,8 @@ class ScriptApiRegistry private constructor(
             function("mechanic.entity.teleport", listOf(FunctionParameter("entity", ScriptType.Entity), FunctionParameter("position", ScriptType.Position)), ScriptType.Unit)
             function("mechanic.entity.blink", listOf(FunctionParameter("target", ScriptType.Entity), FunctionParameter("distance", ScriptType.Number)), ScriptType.Boolean)
             function("targeter.players.nearestCombat", listOf(FunctionParameter("center", ScriptType.Position), FunctionParameter("radius", ScriptType.Number)), ScriptType.Player)
+            function("mechanic.memory.remember", listOf(FunctionParameter("target", ScriptType.Entity),
+                FunctionParameter("duration", ScriptType.Duration)), ScriptType.Boolean)
             function(
                 "mechanic.entity.velocity",
                 listOf(

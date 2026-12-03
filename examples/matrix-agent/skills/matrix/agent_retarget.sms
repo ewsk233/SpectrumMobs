@@ -1,0 +1,12 @@
+import "matrix:agent_target" as contact
+
+skill agent_retarget(weapon_skill: String) {
+    group = "agent_weapon"
+    concurrency = "replace"
+    requires event.name == "damaged" && event.damage > 0 && contact.new_shooter(targeter.players.combatSource(event.attacker))
+    mechanic.arsenal.aim(false)
+    let shooter = targeter.players.combatSource(event.attacker)
+    if (shooter != null) {
+        mechanic.skills.cast(weapon_skill, caster, shooter, ignoreRejected = true)
+    }
+}

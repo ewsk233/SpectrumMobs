@@ -21,6 +21,8 @@
 | `targeter.attacker()` | `event.attacker` 对应实体的新快照；不存在或失效时为 `null` |
 | `targeter.players.within(center, radius)` | 球形范围内有效、在线玩家的 `List<Player>` |
 | `targeter.players.nearestCombat(center, radius)` | 同一范围内最近的生存或冒险玩家，无人时返回 `null`。 |
+| `targeter.players.combatSource(source: Entity)` | 接受玩家或 Bukkit 投射物，返回直接攻击的玩家或投射物的玩家射手。来源和射手须与施法者同世界，射手须存活、在线且处于生存或冒险模式。环境伤害及其他来源返回 `null`。 |
+| `targeter.memory.entity()` | 返回当前施法者记住的实体的新快照。缺少有效记忆时返回 `null`。 |
 | `targeter.entities.within(center, radius)` | 球形范围内有效且未死亡的已加载实体 `List<Entity>`，包含施法者和非生物实体 |
 | `targeter.entities.nearest(center, radius)` | 球形范围内最近的有效实体，排除施法者；没有候选时为 `null` |
 | `targeter.entities.tagged(center, radius, tag)` | 选择范围内带有 Bukkit scoreboard tag 的实体 |
@@ -41,6 +43,7 @@
 | --- | --- |
 | `condition.isPlayer(entity)` | 当前是否为有效、在线玩家 |
 | `condition.isCombatPlayer(entity)` | 当前是存活、在线的生存或冒险玩家。等待后可用它重新检查已锁定的玩家。 |
+| `condition.memory.matches(target: Entity)` | 按 UUID 判断目标是否仍是施法者记住的有效实体。目标移动后仍可匹配先前取得的快照。 |
 | `condition.isLiving(entity)` | 当前是否为有效、未死亡生物 |
 | `condition.healthBelow(entity, threshold)` | 当前生命值严格小于阈值 |
 | `condition.healthAbove(entity, threshold)` | 当前生命值严格大于阈值 |
@@ -70,6 +73,7 @@
 | 调用 | 行为 |
 | --- | --- |
 | `mechanic.damage(target, amount)` | 对生物造成伤害 |
+| `mechanic.memory.remember(target: Entity, duration: Duration)` | 让施法者记住一个同世界的有效实体，成功返回 `true`。再次写入会替换目标，并从本次写入重新计时。无效目标返回 `false`，保留原记忆。时长必须大于零。 |
 | `mechanic.ignite(target, duration)` | 设置燃烧时长 |
 | `mechanic.entity.setHealth(entity, amount)` | 设置生命值，限制到 `0..最大生命` |
 | `mechanic.entity.teleport(entity, position)` | 传送到位置快照 |
@@ -152,6 +156,18 @@ skill frost_impact {
 `mechanic.skills.cast` 必须显式传入目标。`linked` 默认 `true`，设为 `false` 解除父子取消联动，仍继承根实例与调用深度。`ignoreRejected` 适合周期轮询，仅将冷却、施法组占用、条件失败和容量拒绝转换为失败结果。缺失定义、生成异常和深度超限始终报告错误。调用不会等待子技能完成。施法与召唤结果都提供 `success`、`id`、`count`、`requested`、`code`、`reason` 成员；数量是调用时快照。完整契约与迁移说明见 [召唤与临时资源规范](SUMMON_LIFECYCLE_SPEC.md)。
 
 ## 快照与当前状态
+
+每个施法者有一个独立的目标记忆，供它的各个技能共享。写入时只保存 UUID、世界和截止 tick。若在第 40 tick 写入 `5t`，第 45 tick 起读取结果为 `null`。施法者或目标死亡、离线、离开世界、实体卸载，以及插件停用都会清理对应记忆。重新登录或加载区块后须由技能重新写入。
+
+下面的技能可绑定到任意怪物的 `events.damaged`。传入 `event.attacker` 可以从命中后被移除的投射物取得射手。其他技能仍可直接读取事件中的原始攻击实体。
+
+```sms
+skill remember_attacker(duration: Duration = 5s) {
+    requires event.name == "damaged" && event.damage > 0
+    let shooter = targeter.players.combatSource(event.attacker)
+    if (shooter != null) { mechanic.memory.remember(shooter, duration) }
+}
+```
 
 查询返回实体数据快照，列表成员不会自动变化。`let center = player.position` 保存当时的位置；等待后读取同一份实体快照的 `position` 仍是原坐标。再次调用 Targeter 才获得新快照。Condition 和 Mechanic 则通过实体身份解析当前平台对象。
 

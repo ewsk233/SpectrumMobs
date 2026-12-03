@@ -18,6 +18,11 @@ model:
     value: "ewogICJ0aW1lc3RhbXAiIDogMTc5NTc1MzE5MDk3MCwKICAicHJvZmlsZUlkIiA6ICI0MGQxZjE4MjEwMzg0OGEyYmQ0YWQ0NWQ5NjQ5MzE3ZSIsCiAgInByb2ZpbGVOYW1lIiA6ICJQcm9qZWt0X0Jyb3QiLAogICJzaWduYXR1cmVSZXF1aXJlZCIgOiB0cnVlLAogICJ0ZXh0dXJlcyIgOiB7CiAgICAiU0tJTiIgOiB7CiAgICAgICJ1cmwiIDogImh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvNzliYjM5MWY3NWQyZjYyNGVhZmJiYjVjNzIxNjVmYjZlZTQwY2JmMGJiYzExZmJlNTA1MjJmMmM0NDY3NDgzMyIKICAgIH0KICB9Cn0="
     signature: "jAKTOwTuqAAKs90qGWsajCwmvie/1Ei5o4um42HhE30POUuNO9rPDOFd0CGT0Pq9GDWs3lIq/u6Lhz79l+kx+pUTfLuXa90/PZxltF2A5fM/9Wdj/XDINT04wOHoGa8fj4BtDFQS/rTOtSLV8DMZok9QA3XGd95HnOynHNUmCnXyC4seCWzfg+LLBolMvoTgewXTKh8Zf8xe5U5dyjBKdinzGgUYtw47mr3fg5eOtxckpPTqnxasSQ47MDU9gy5KZ0hlA3Oe5fLTyoJ1HhdIg0CoL2jnaV/w0/5k6R5NRA9x83v2PR7O5EsdDw4QD3PDr1bEtLaQ6bCwso5Y+XCpui52ksSUbkgmn7wg0FumycAlqByb2HQs9UVyDJkuJa5nPD0bvZeDzKjZ60BvGFOxTOTjhuCk9goTnpuWM3rrIHgl3a+0kGgjkt7I370qrYS9u+ILOzrpFFiwNbtwU1YjDOqhY2kmIanN1gViv+Spv4W7vqwXgrxt5h5eMbtstD4NuJSUjAx1BZA/tTzv+l3T/KpyeRJm2vinM82RnthArwY0aY8DLubewqGUsm+igAZN78xcuJ66sRbb0SI5EgeTFvIxF+b2bR5cAT+Do06OG4m0Z5zNA9KSY5oRc7aWYl0pKYBODTcE4Vg8Cpm0bnvlT7XO9HJpLABqNQcefju2F/k="
 events:
+  damaged:
+    - matrix:agent_attention
+    - skill: matrix:agent_retarget
+      args:
+        weapon_skill: matrix:trace_intruder
   spawn:
     - skill: matrix:issue_loadout
       args:
@@ -30,6 +35,10 @@ events:
       args:
         slot: chest
         tier: 2
+intervals:
+  - id: observe_target
+    period: 8t
+    skills: [matrix:agent_attention]
 behavior:
   skill: matrix:trace_intruder
   period: 12t

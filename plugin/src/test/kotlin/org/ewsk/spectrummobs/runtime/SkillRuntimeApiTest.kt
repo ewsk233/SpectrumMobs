@@ -10,8 +10,10 @@ import org.ewsk.spectrummobs.script.SkillStartResult
 import org.ewsk.spectrummobs.script.TypedSkill
 import org.ewsk.spectrummobs.config.MobConfigReloadResult
 import org.ewsk.spectrummobs.config.MobConfigRepository
+import org.ewsk.spectrummobs.core.ResourceId
 import org.ewsk.spectrummobs.skill.SkillFileRepository
 import org.ewsk.spectrummobs.skill.SkillReloadResult
+import org.ewsk.spectrummobs.skill.SkillSnapshot
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,6 +24,21 @@ import org.ewsk.spectrummobs.api.MobMechanics.Type
 import org.ewsk.spectrummobs.integration.ExternalMechanics
 import org.mockito.Mockito.mock
 
+internal val agentArsenalSignatures = mapOf(
+    "condition.arsenal.clear_shot" to mapOf("target" to Type.PLAYER),
+    "condition.arsenal.magazine_empty" to emptyMap(),
+    "mechanic.arsenal.blink_to_shot" to linkedMapOf("target" to Type.PLAYER, "distance" to Type.NUMBER),
+    "mechanic.arsenal.blink_to_nearby_shot" to linkedMapOf("target" to Type.PLAYER, "distance" to Type.NUMBER),
+    "mechanic.arsenal.equip" to linkedMapOf("gun" to Type.STRING, "reserve" to Type.NUMBER),
+    "mechanic.arsenal.equip_with" to linkedMapOf("gun" to Type.STRING, "reserve" to Type.NUMBER, "attachments" to Type.STRING_LIST),
+    "mechanic.arsenal.fire" to mapOf("target" to Type.PLAYER),
+    "mechanic.arsenal.aim" to mapOf("enabled" to Type.BOOLEAN),
+    "mechanic.arsenal.infinite_reserve" to mapOf("enabled" to Type.BOOLEAN),
+    "mechanic.arsenal.ammo_tier" to mapOf("tier" to Type.NUMBER),
+    "mechanic.arsenal.armor_tier" to linkedMapOf("slot" to Type.STRING, "tier" to Type.NUMBER),
+    "mechanic.arsenal.reload" to emptyMap()
+)
+
 class SkillRuntimeApiTest {
     @Test
     fun agentSkillsCompileUsingOnlyPublicMechanicsAndRejectDuplicateOwners() {
@@ -31,29 +48,15 @@ class SkillRuntimeApiTest {
         val owner = mock(Plugin::class.java)
         val other = mock(Plugin::class.java)
         val registry = ExternalMechanics { true }
-        val signatures = mapOf(
-            "condition.arsenal.clear_shot" to mapOf("target" to Type.PLAYER),
-            "condition.arsenal.magazine_empty" to emptyMap(),
-            "mechanic.arsenal.blink_to_shot" to linkedMapOf("target" to Type.PLAYER, "distance" to Type.NUMBER),
-            "mechanic.arsenal.blink_to_nearby_shot" to linkedMapOf("target" to Type.PLAYER, "distance" to Type.NUMBER),
-            "mechanic.arsenal.equip" to linkedMapOf("gun" to Type.STRING, "reserve" to Type.NUMBER),
-            "mechanic.arsenal.equip_with" to linkedMapOf("gun" to Type.STRING, "reserve" to Type.NUMBER, "attachments" to Type.STRING_LIST),
-            "mechanic.arsenal.fire" to mapOf("target" to Type.PLAYER),
-            "mechanic.arsenal.aim" to mapOf("enabled" to Type.BOOLEAN),
-            "mechanic.arsenal.infinite_reserve" to mapOf("enabled" to Type.BOOLEAN),
-            "mechanic.arsenal.ammo_tier" to mapOf("tier" to Type.NUMBER),
-            "mechanic.arsenal.armor_tier" to linkedMapOf("slot" to Type.STRING, "tier" to Type.NUMBER),
-            "mechanic.arsenal.reload" to emptyMap()
-        )
-        signatures.forEach { (name, parameters) -> registry.register(owner, name, parameters) { _, _ -> true } }
+        agentArsenalSignatures.forEach { (name, parameters) -> registry.register(owner, name, parameters) { _, _ -> true } }
         registry.registerTicking(owner, "mechanic.arsenal.auto_fire", linkedMapOf("target" to Type.PLAYER, "duration" to Type.DURATION)) { _, _ -> null }
         assertFailsWith<IllegalStateException> { registry.register(other, "mechanic.arsenal.reload", emptyMap()) { _, _ -> false } }
         registry.unregister(other)
         runtime.externalBindings = registry::bind
         val result = assertIs<SkillReloadResult.Success>(runtime.reload())
         assertEquals(emptyList(), result.diagnostics)
-        assertEquals(5, result.snapshot.skills.size)
-        val rifle = requireNotNull(result.snapshot.find("matrix:contain_intruder"))
+        assertEquals(7, result.snapshot.skills.size)
+        val rifle = result.snapshot
         assertEquals(listOf("fire@16"), runRifle(rifle, visible = true))
         assertEquals(listOf("blink10@8", "blink5@8", "fire@24"), runRifle(rifle, visible = false, safeRadius = 5))
         assertEquals(listOf("blink10@8", "blink5@8", "near2@8", "fire@24"), runRifle(rifle, visible = false, safeRadius = 2))
@@ -182,7 +185,7 @@ class SkillRuntimeApiTest {
         return observed
     }
 
-    private fun runRifle(skill: TypedSkill, visible: Boolean, safeRadius: Int = 0, leaveAt: Long = Long.MAX_VALUE): List<String> {
+    private fun runRifle(snapshot: SkillSnapshot, visible: Boolean, safeRadius: Int = 0, leaveAt: Long = Long.MAX_VALUE): List<String> {
         val actions = RuntimeActionRegistry()
         val events = mutableListOf<String>()
         val position = RuntimeValue.PositionValue(0.0, 64.0, 0.0, "raid")
@@ -190,6 +193,9 @@ class SkillRuntimeApiTest {
         val victim = RuntimeValue.EntityValue("player", RuntimeValue.EntityKind.PLAYER, position = position)
         var hasSight = visible
         actions.register("targeter.players.nearestCombat") { _, _ -> victim }
+        actions.register("targeter.players.combatSource") { _, _ -> RuntimeValue.NullValue }
+        actions.register("targeter.memory.entity") { _, _ -> RuntimeValue.NullValue }
+        actions.register("condition.memory.matches") { _, _ -> RuntimeValue.BooleanValue(false) }
         actions.register("targeter.self") { _, _ -> caster }
         actions.register("condition.isCombatPlayer") { ctx, _ -> RuntimeValue.BooleanValue(ctx.currentTick < leaveAt) }
         actions.register("condition.distanceBelow") { _, _ -> RuntimeValue.BooleanValue(true) }
@@ -217,7 +223,9 @@ class SkillRuntimeApiTest {
             actions.register("mechanic.arsenal.$name") { _, _ -> RuntimeValue.BooleanValue(true) }
         }
         val scheduler = SkillScheduler()
-        assertIs<SkillStartResult.Started>(scheduler.start(skill, "agent", mapOf("caster" to caster), actions))
+        val id = "matrix:contain_intruder"
+        assertIs<SkillStartResult.Started>(scheduler.start(requireNotNull(snapshot.find(id)), "agent", mapOf("caster" to caster), actions,
+            ruleFunctions = snapshot.rulesBySkill.getValue(requireNotNull(ResourceId.parse(id)))))
         val outcomes = (0L..85L).flatMap { scheduler.tick(it) }
         assertEquals(emptyList(), outcomes.filterIsInstance<RuntimeEvent.Failed>())
         assertEquals(1, outcomes.filterIsInstance<RuntimeEvent.Completed>().size)

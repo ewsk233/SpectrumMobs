@@ -43,6 +43,7 @@ dependencies {
     testImplementation("ink.ptms.core:v12004:12004:universal")
     testRuntimeOnly("com.google.guava:guava:32.1.2-jre")
     testRuntimeOnly("org.joml:joml:1.10.5")
+    testRuntimeOnly("net.md-5:bungeecord-chat:1.20-R0.2")
     testImplementation("org.mockito:mockito-core:4.11.0")
     testImplementation("org.yaml:snakeyaml:2.2")
     implementation(project(":core"))

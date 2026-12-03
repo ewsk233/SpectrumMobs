@@ -1,0 +1,17 @@
+fn choose(center: Position, radius: Number): Player {
+    let focus = targeter.players.combatSource(targeter.memory.entity())
+    if (focus != null) { return focus }
+    return targeter.players.nearestCombat(center, radius)
+}
+
+fn engaged(owner: Entity, victim: Player, tracking: Boolean): Boolean {
+    if (!condition.isCombatPlayer(victim)) { return false }
+    if (tracking || targeter.players.combatSource(targeter.memory.entity()) != null) {
+        return condition.memory.matches(victim)
+    }
+    return condition.distanceBelow(owner, victim, 32)
+}
+
+fn new_shooter(shooter: Player): Boolean {
+    return shooter != null && !condition.memory.matches(shooter)
+}
