@@ -2,12 +2,12 @@
 
 ## 身份标记
 
-生成的实体使用 PersistentDataContainer 保存两个字段：
+生成的实体使用 PersistentDataContainer 保存两个基本身份字段：
 
 - `spectrummobs:mob_definition`：怪物资源 ID。
 - `spectrummobs:mob_instance`：本次生成的 UUID。
 
-事件监听器只处理带有这些身份字段的实体，因此不会把服务器中的普通原版实体当成 SpectrumMobs 怪物。
+平台层通过 `mob_definition` 识别受管怪物，并按该 ID 查找怪物定义。
 
 ## 生成
 
@@ -23,7 +23,7 @@ SpectrumMobs 生成的受管实体会设置为持久实体，并关闭 `removeWh
 
 怪物还可以使用 `behavior` 绑定周期行为技能，使用 `target-rules` 绑定威胁目标计算器，使用 `damage-rules` 绑定伤害倍率规则。完整语义见 [威胁表、行为策略与规则计算器](THREAT_BEHAVIOR_SPEC.md)。
 
-移动控制器按配置周期更新。外部控制器默认保留原版 AI；注册时可显式指定 `replacesVanillaAi = true`，内置 `hover` 选择接管。解除接管时恢复实体原先的感知状态。`model` 仅供 `MobModelIntegration` 扩展解释；本体没有 `display` 或 `text-display` 渲染器。
+移动控制器按配置周期更新。外部控制器默认保留原版 AI；注册时可显式指定 `replacesVanillaAi = true`，内置 `hover` 选择接管。解除接管时恢复实体原先的感知状态。内置 `player-skin` 由平台层为 `MANNEQUIN` 应用皮肤，其他模型提供方通过 `MobModelIntegration` 注册。
 
 ## 事件触发
 
@@ -50,11 +50,11 @@ events:
 
 施法者死亡、从世界移除、世界卸载或插件关闭时，相关等待中的技能会根据 `config.yml` 的取消开关清理。
 
-事件对象的 `args` 会在同一个技能快照中绑定到技能参数；缺失、未知或类型错误只拒绝本次技能实例，不会消耗冷却。`intervals[].skills` 使用相同的参数绑定规则。
+加载怪物 YAML 时按技能签名校验事件和 `intervals[].skills` 的 `args`。错误引用或参数会产生配置诊断，该怪物定义会被跳过。实际施法时再次绑定本次参数，绑定失败不消耗冷却。
 
 受管召唤物死亡时，若存在有效召唤者，会向召唤者触发 `summon_death`，事件目标是死亡的召唤物；这用于通用的召唤物联动，不包含地牢房间逻辑。
 
-脚本召唤同时记录主人、批次和技能执行 UUID。`targeter.summons` 按归属查询，`condition.summons.defeated` 仅认可完整批次的真实死亡。超时、主动清理及区块卸载标记为移除，不触发 `summon_death`。脚本效果所有权、临时标签与升级迁移见 [召唤与临时资源规范](SUMMON_LIFECYCLE_SPEC.md)。
+脚本召唤同时记录主人、批次和技能执行 UUID。`targeter.summons` 按归属查询，`condition.summons.defeated` 仅认可完整批次的真实死亡。超时、主动清理和默认的区块卸载回收均按移除处理。外部插件接管生命周期时可保留卸载成员；卸载本身不会触发 `summon_death`。脚本效果所有权、临时标签与升级迁移见 [召唤与临时资源规范](SUMMON_LIFECYCLE_SPEC.md)。
 
 ## Boss 阶段
 

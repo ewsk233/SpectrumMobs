@@ -1,6 +1,6 @@
 # SpectrumMobs 开发者 API
 
-公开接口都在 `org.ewsk.spectrummobs.api`。执行 `gradlew :api:jar` 生成开发包，将它放进扩展项目的 `libs/`，在 Gradle Kotlin DSL 中声明 `compileOnly(files("libs/SpectrumMobs-0.1.0-SNAPSHOT-api.jar"))`。服务端由 SpectrumMobs 主插件提供这些类。
+公开接口位于 `org.ewsk.spectrummobs.api`。运行 Gradle 任务 `:api:jar`，从 `api/build/libs/` 取出与服务端版本一致的 `SpectrumMobs-<版本>-api.jar`。例如，将开发包复制到扩展项目并命名为 `libs/SpectrumMobs-api.jar`，即可使用 `compileOnly(files("libs/SpectrumMobs-api.jar"))`。运行时由 SpectrumMobs 主插件提供这些类。
 
 对局插件可以在 `onEnable` 或之后通过 `getServer().getServicesManager().load(SpectrumMobsAPI.class)` 获取怪物服务。在主线程上用 `definitionIds()` 查询已加载的怪物，用 `spawn("matrix:agent", location)` 在指定世界生成怪物，用 `definitionId(entity)` 识别受管实体。生成走正常的皮肤、装备、身份和技能初始化流程。未知怪物 ID 会抛出 `IllegalArgumentException`，生成失败会抛出带原因的 `IllegalStateException`。
 

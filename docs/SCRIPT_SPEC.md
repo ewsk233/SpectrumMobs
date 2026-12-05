@@ -2,24 +2,18 @@
 
 Spectrum Script 文件使用 `.sms` 扩展名。它是受控的领域语言，不是 Kotlin、JavaScript 或任意代码执行器。
 
-## 第一版语法范围
+## 文件与声明
 
-- 技能声明
-- 变量声明和赋值
-- `if`、`else`
-- `for`
-- `return`
-- `wait`
-- `repeat`
-- 函数调用
-- 技能调用
-- 数字、布尔值、字符串、时长、百分比和位置类型
-
-当前 Parser 已支持以下结构：
+`.sms` 文件可包含一个带参数的 `skill`、只读规则函数 `fn`，并可用 `import "namespace:module" as alias` 引入其他规则模块。技能资源 ID 由它在 `skills/` 下的文件路径确定，例如 `skills/spectrum/flame_nova.sms` 对应 `spectrum:flame_nova`。
 
 ```text
-script       := { skill }
-skill        := "skill" identifier "{" { property | statement } "}"
+script       := { import | skill | rule }
+import       := "import" string "as" identifier line-end
+skill        := "skill" identifier [parameters] "{" { property | statement } "}"
+rule         := "fn" identifier parameters ":" type block
+parameters   := "(" [parameter { "," parameter }] ")"
+parameter    := identifier ":" type ["=" expression]
+type         := identifier | "List" "<" type ">"
 property     := "cooldown" "=" expression line-end
              | "requires" expression line-end
              | ("group" | "concurrency" | "cancelOnPhaseChange" | "cleanupOnCancel") "=" literal line-end
@@ -30,23 +24,24 @@ statement    := "let" identifier "=" expression line-end
              | "if" expression block ["else" block]
              | "for" identifier "in" expression block
              | "return" [expression] line-end
-             | expression line-end
+             | expression line-end | block
 block        := "{" { statement } "}"
 ```
+文法中的 `line-end` 可以是换行、分号或块末尾。
 
 表达式支持成员访问、函数调用、位置与命名参数、算术、比较、逻辑、一元运算和列表成员判断 `value in list`。位置参数必须位于命名参数之前，不能重复传入参数，求值顺序与源码一致。`&&` 和 `||` 短路求值。实体成员判断按 UUID 处理，因此等待前后的查询快照可以识别同一个实体。字符串支持 `${变量}` 和 `${对象.成员}` 插值。词法、语法与类型错误记录文件、行号和列号，正文使用英文；插件通过 TabooLib I18n 的 `error-script-compile` 节点输出诊断。
 
-局部变量具有块作用域。分支、循环体和循环变量退出作用域后恢复外层绑定，等待期间保留当前作用域。命名空间与已注册函数可以保存到局部变量后调用，仍然只能访问显式注册的 API。
+`let` 声明局部绑定，`state name = expr`、`+=`、`-=` 更新施法者状态。局部变量具有块作用域。分支、循环体和循环变量退出作用域后恢复外层绑定，等待期间保留当前作用域。命名空间与已注册函数可以保存到局部变量后调用，仍然只能访问显式注册的 API。
 
 ## 基础类型
 
-当前类型检查器提供 `Number`、`String`、`Boolean`、`Duration`、`Percent`、`Entity`、`Player`、`Position`、`List<T>` 和 `Unit`。`Player` 可以作为 `Entity` 使用；其他不兼容类型会在编译阶段报告错误。
+类型检查器支持 `Number`、`String`、`Boolean`、`Duration`、`Percent`、`Entity`、`Player`、`Position`、`Particle`、`List<T>` 和 `Unit`，并为施法和召唤结果提供 `OperationResult`。`Player` 可以作为 `Entity` 使用；其他不兼容类型会在编译阶段报告错误。
 
 施法组、并发策略、阶段取消和效果清理只在技能头部声明，字段和值见 [施法管理规范](CASTING_SPEC.md)。这些元数据不接受动态表达式。`mechanic.skills.cast` 必须显式传入目标，返回 `OperationResult`，通过 `result.id` 读取子技能执行 UUID。
 
 内置上下文包括 `caster`、`target`、`event`、`phase`、`interval`、`FLAME` 和 `SOUL`。正式动作使用 `targeter`、`condition`、`mechanic` 命名空间，辅助服务为 `random`、`state`、`variables`、`command`。参数、YAML 绑定和规则函数见 [参数化技能与规则模块](PARAMETER_RULE_SPEC.md)；完整签名与扩展注册见 [脚本 API](SCRIPT_API.md)。旧的顶层动作与实体条件成员已经删除。
 
-`event` 提供 `name`、`damage`、`attacker`、`cause` 与 `hand`。`phase` 表示当前阶段 ID，`interval` 表示间隔触发器 ID。实体快照提供 `position`、`health.value` 和 `health.percent`；状态判断使用 `condition.isPlayer(entity)`、`condition.hasPotion(entity, "SPEED")` 等函数。列表提供 `size` 和 `isEmpty`，`targeter.random` 保留列表的具体实体类型。
+`event` 提供 `name`、`damage`、`attacker`、`cause` 与 `hand`，投射物命中还可读取 `hitType` 和 `hitPosition`。`phase` 表示当前阶段 ID，`interval` 表示间隔触发器 ID。实体快照提供 `position`、`health.value` 和 `health.percent`；状态判断使用 `condition.isPlayer(entity)`、`condition.hasPotion(entity, "SPEED")` 等函数。列表提供 `size` 和 `isEmpty`，`targeter.random` 保留列表的具体实体类型。
 
 反馈动作使用服务器原生接口：
 
@@ -109,7 +104,7 @@ skill magma_bolt {
 }
 ```
 
-`mechanic.projectile.launch` 会创建带 PDC 标记的方块投射物，由插件 Tick 服务进行射线和实体碰撞检测。命中生物或玩家后造成一次伤害并移除投射物；施法者、生命周期、速度、伤害、生命周期和命中半径都受到插件限制。`material` 必须是方块材质，`from` 与 `to` 必须位于同一世界。可选参数 `placeOnHit` 默认是 `false`；设为 `true` 时，投射物撞击方块的落点为空气或可通行方块时会放置真实方块。
+`mechanic.projectile.launch` 会创建带 PDC 标记的方块投射物，由插件 Tick 服务进行射线和实体碰撞检测。命中生物或玩家后造成一次伤害并移除投射物；施法者从命中候选中排除，速度、伤害、寿命和命中半径在发射时校验。`material` 必须是方块材质，`from` 与 `to` 必须位于同一世界。可选参数 `placeOnHit` 默认是 `false`；设为 `true` 时，投射物撞击方块的落点为空气或可通行方块时会放置真实方块。
 
 `mechanic.projectile.forward` 使用施法者当前位置和视线方向发射，不需要 `target`，适合扇形前方或直线技能。
 
@@ -127,4 +122,4 @@ skill magma_bolt {
 - `requires` 在技能消耗冷却前检查，条件失败不会消耗冷却。
 - 运行时动作必须通过注册表提供，脚本不能反射调用任意类。
 
-当前阶段已完成源码到 AST、Typed IR 和可暂停运行时的转换。编译器会检查内置对象、成员、函数参数、条件、等待时长、列表成员类型和 `repeat` 次数类型，插件层按游戏 tick 驱动技能执行。`repeat` 和 `for` 共用循环预算，查询目标、状态项和活动实例都有运行时上限。
+源码经解析和类型检查生成 Typed IR，由可暂停的运行时执行。编译器检查内置对象、成员、函数参数、条件、等待时长、列表成员类型和 `repeat` 次数类型，插件层按游戏 tick 驱动技能执行。`repeat` 和 `for` 共用循环预算，查询目标、状态项和活动实例都有运行时上限。

@@ -44,7 +44,7 @@ events:
         windup: 2s
 ```
 
-`intervals[].skills` 支持同样的 `skill/args` 对象。数字、布尔、百分比字符串、时长字符串和普通字符串会转换为 Script 值。默认值属于技能定义，YAML 参数只属于这次触发。
+`intervals[].skills` 支持同样的 `skill/args` 对象。数字、布尔、百分比字符串、时长字符串和普通文本会转换为 Script 值。YAML 列表按元素递归转换，例如配件名称列表可以传给 `List<String>`。默认值属于技能定义，YAML 参数只属于这次触发。
 
 管理命令支持最多六个 `key=value` 参数：
 

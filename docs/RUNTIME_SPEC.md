@@ -91,7 +91,7 @@ variables.has
 
 命令动作分为两级：`command.run` 只查找 `commands.definitions` 白名单模板；`command.raw` 直接以控制台身份分发字符串，默认关闭。开启 `commands.allow-raw` 后，插件启动日志会明确警告服主。
 
-实体动作全部在服务器主线程执行。`mechanic.entity.teleport` 使用脚本位置值，`mechanic.entity.velocity` 使用 x/y/z 数字，`mechanic.entity.potion` 的 amplifier 从 0 开始。`mechanic.projectile.launch` 创建带 PDC 标记的方块投射物，由插件 Tick 服务执行射线和实体碰撞检测，命中后造成一次伤害并移除；`mechanic.projectile.forward` 使用施法者视线方向发射；两者都支持可选的 `placeOnHit`，开启后会在可放置的方块碰撞点放置真实方块。`mechanic.mob.summon` 只生成配置中已注册的受管怪物，单次最多 64 个，返回结构化结果并登记召唤批次资源。BossBar 在持续时间结束后自动移除，记分板动作写入目标玩家自己的 Bukkit Scoreboard。
+实体动作全部在服务器主线程执行。`mechanic.entity.teleport` 使用脚本位置值，`mechanic.entity.velocity` 使用 x/y/z 数字，`mechanic.entity.potion` 的 amplifier 从 0 开始。`mechanic.projectile.launch` 创建带 PDC 标记的方块投射物，由插件 Tick 服务执行射线和实体碰撞检测，命中后造成一次伤害并移除；`mechanic.projectile.forward` 使用施法者视线方向发射；追踪型 `mechanic.projectile.homing` 每 tick 朝目标转向。三种投射物均支持可选的 `onHit` 命中技能和 `placeOnHit`；只有显式启用 `placeOnHit` 才会在可放置的方块碰撞点放置真实方块。`mechanic.mob.summon` 只生成配置中已注册的受管怪物，单次最多 64 个，返回结构化结果并登记召唤批次资源。BossBar 在持续时间结束后自动移除，记分板动作写入目标玩家自己的 Bukkit Scoreboard。
 
 ## 预算
 
@@ -112,17 +112,17 @@ variables.has
 
 `parallel` 启动时直接检查容量。`reject` 和 `replace` 按施法者与组查找冲突。满员替换会先检查冲突子树能释放的名额，`cleanupOnCancel = false` 保留的效果继续占用容量。替换通过后会预留启动名额，清理旧效果的同步回调可使用其余空位。
 
-## 当前插件接入
+## 插件接入
 
-插件启动时扫描 `skills/` 目录并编译 `.sms` 文件。`/spectrummobs reload` 会同时重载怪物和技能配置；单个 `.sms` 或 YAML 文件出错时，合法文件会进入新的原子快照并报告诊断；只有本次没有任何合法文件时才继续使用旧快照。
+启动和 `/spectrummobs reload` 均先加载技能与规则，再校验怪物和刷怪定义。各目录的快照与失败处理见[配置规范](CONFIG_SPEC.md#重载行为)。
 
-当前调试命令是 `/spectrummobs skill cast <namespace:id>`。它使用玩家作为施法者，验证技能运行时与 Bukkit 动作绑定。`/spectrummobs mob spawn <namespace:id>` 会生成带 PDC 身份标记的怪物，`/spectrummobs mob kill <namespace:id> <uuid>` 只移除匹配的受管实体，`/spectrummobs mob killall` 移除所有受管实体；`damaged` 事件会根据怪物定义触发技能。
+手动施法命令是 `/spectrummobs skill cast <namespace:id>`。它使用玩家作为施法者，验证技能运行时与 Bukkit 动作绑定。`/spectrummobs mob spawn <namespace:id>` 会生成带 PDC 身份标记的怪物，`/spectrummobs mob kill <namespace:id> <uuid>` 只移除匹配的受管实体，`/spectrummobs mob killall` 移除已加载的受管实体；`damaged` 事件会根据怪物定义触发技能。
 
 受管怪物作为攻击者造成实体伤害时会触发 `attack` 事件。怪物 YAML 中的 `intervals` 由插件为每个实体保存独立的下次触发 tick；实体死亡、从世界移除或世界卸载时会清理计时器。
 
 触发事件会向脚本提供 `target` 和 `event` 上下文：`event.name` 是触发器名称，`event.damage` 是事件伤害值。
 
-`event.attacker` 是造成伤害的实体，没有攻击者时为 `null`；`event.cause` 是 Bukkit 伤害原因名称，`event.hand` 在当前事件没有提供时为 `unknown`。`repeat` 不创建线程，只在后续 tick 中按循环预算恢复执行。
+`damaged` 触发时，`event.attacker` 保存直接伤害来源（可能是投射物）；`attack` 触发时，该字段取本次事件目标。`event.cause` 为 Bukkit 伤害原因，未提供的 `event.hand` 为 `unknown`。`repeat` 可在同一 tick 内迭代；单次恢复步数用尽时让出到下一轮，单次执行的累计循环次数超限则失败。
 
 技能可以保存实体位置快照再等待，例如 `blue_flame_ring.sms` 会先保存目标玩家的 `position`，等待 60 tick 后在原位置生成第二个粒子环，并通过 `in` 比较原目标是否仍在伤害范围内。
 

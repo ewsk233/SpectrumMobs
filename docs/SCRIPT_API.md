@@ -92,7 +92,7 @@
 | `mechanic.message.send(player, message)` | 发送聊天消息 |
 | `mechanic.title.show(player, title, subtitle, fadeIn, stay, fadeOut)` | 发送 Title，时间参数为时长 |
 | `mechanic.actionbar.show(player, message)` | 发送 ActionBar |
-| `mechanic.sound.play(player, sound, volume, pitch)` | 播放声音 |
+| `mechanic.sound.play(player, sound, volume, pitch, at?)` | 向玩家播放声音，声源默认为玩家位置，可指定同世界坐标 |
 | `mechanic.projectile.launch(from, to, material, speed, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 向目标位置发射受控方块投射物 |
 | `mechanic.projectile.forward(material, speed, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 按施法者当前视线发射 |
 | `mechanic.projectile.homing(target, material, speed, turnRate, damage, lifetime, hitRadius, placeOnHit?, onHit?)` | 发射会逐 tick 转向目标的方块投射物 |
@@ -229,7 +229,7 @@ SpectrumMobs.registerScriptApi {
 
 示例使用 `org.ewsk.spectrummobs.SpectrumMobs`、`org.ewsk.spectrummobs.script.*` 以及 Bukkit 的 `LivingEntity`、`Attribute`。扩展插件依赖 SpectrumMobs，在服务器主线程注册。初始化前可以登记回调，启用后可以追加 API；启用后追加需再执行 `/spectrummobs reload` 编译相应技能。
 
-API 完整名称按大小写不敏感规则保证唯一；参数名区分大小写。扩展使用自己的子命名空间，例如 `targeter.example.*`、`condition.example.*`、`mechanic.example.*`。注册只能追加，不能覆盖已有动作。已经运行的技能持有原绑定快照。扩展不支持热移除，卸载扩展应重启服务器。
+API 完整名称按大小写不敏感规则保证唯一；参数名区分大小写。扩展使用自己的子命名空间，例如 `targeter.example.*`、`condition.example.*`、`mechanic.example.*`。注册只能追加，不能覆盖已有动作。已经运行的技能持有原绑定快照。`registerScriptApi` 追加的绑定没有撤销接口。通过 Bukkit `MobMechanics` 服务注册的扩展则可按提供方注销，具体生命周期见[开发者 API](MECHANIC_API.md)。
 
 Targeter 与 Condition 默认可以用于头部，扩展实现必须保持只读。辅助服务需要通过 `safeInHeaders = true` 显式声明头部可用；Mechanic 不能声明头部可用。
 
@@ -248,6 +248,5 @@ Targeter 与 Condition 默认可以用于头部，扩展实现必须保持只读
 | `mechanic.entity.swing(entity, offhand)` | 播放生物挥手动作，`true` 表示副手。 |
 | `position.offset(at, x, y, z)` | 返回同世界内偏移后的新坐标，三个数值以方块为单位。 |
 | `position.within(first, second, radius)` | 判断两个坐标是否同世界，且距离在给定半径内。包括边界。 |
-| `mechanic.sound.play(player, sound, volume, pitch, at)` | 仅向指定玩家播放声音。可选参数 `at` 指定同世界的声源位置，省略后在玩家位置播放。 |
 
 例如，巡逻队长可调用 `mechanic.skills.signal(guard, "alarm", intruder)`。哨兵在 `events.signal_alarm` 绑定鸣钟技能，守卫在同名事件绑定护送技能，两者可以使用各自的参数。

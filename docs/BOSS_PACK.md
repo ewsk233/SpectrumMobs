@@ -26,10 +26,12 @@
 
 完整源文件位于 [examples/magma-lord](../examples/magma-lord)，包括小兵技能和 `combat.sms` 规则。原来已安装该 Boss 的服务器若要保持旧版小兵阵形，需同步三处召唤调用的 `ringRadius = 1.5`；仅更新 JAR 会改为在给定坐标生成。
 
+喷发、投射物与召唤技能使用 `main/reject`，阶段反馈使用 `phase/replace`。管理员可以在喷发预警期间用 `/spectrummobs skill active` 找到实例，再用 `/spectrummobs skill cancel <execution-uuid>` 验证打断。
+
 ## 史密斯内容包
 
-`examples/agent-smith` 包含 `matrix:smith`、`matrix:smith_host` 和三个技能脚本。安装 SpectrumEncounters 和 SpectrumArsenal 后，将包内的 `mobs/`、`skills/` 合并到 SpectrumMobs 数据目录。玩家可执行 `/spectrummobs mob spawn matrix:smith` 发起演练。
+`agent-smith.zip` 包含史密斯本体、宿主及其技能。在支持 `MANNEQUIN` 和玩家皮肤接口的 Paper 服务器上安装 SpectrumArsenal、SpectrumEncounters，再将包中的 `mobs/`、`skills/` 合并到 SpectrumMobs 数据目录并执行 `/spectrummobs reload`。管理员可以在游戏内用 `/spectrummobs mob spawn matrix:smith` 生成本体。
 
-`mechanic.encounters.possession_stage(stage)` 由 SpectrumEncounters 注册，`0` 建立接触阶段，`1` 开启宿主复制，`2` 发起最后一次接管。`condition.encounters.can_attack(target)` 检查本场遭遇的目标资格、传输及失衡状态。手枪脚本会在等待结束后重新检查目标和枪线。正式入口、宿主数量、打断伤害、时长和奖励编号均在 SpectrumEncounters 的遭遇 YAML 中配置。
+本体在生成和进入复制、最后通话阶段时运行 `matrix:smith_phase`。脚本调用 `mechanic.encounters.begin()`，再按阶段启动增援或接管技能。血量阈值和阶段入口见[本体配置](../examples/agent-smith/mobs/matrix_smith.yml)，各阶段动作见[阶段脚本](../examples/agent-smith/skills/matrix/smith_phase.sms)。
 
-喷发、投射物与召唤技能声明 `group = "main"`、`concurrency = "reject"`，预警等待期间不再叠加其他主要攻击。阶段反馈使用 `phase/replace`；阶段切换默认取消旧阶段的施法和归属效果。可在蓄力期间用 `/spectrummobs skill active` 查询实例，再用 `/spectrummobs skill cancel <execution-uuid>` 验证停止伤害与资源清理。已有服务器需要同步更新对应 `.sms` 文件。
+`signal_pause` 和 `signal_resume` 接收遭遇插件的暂停、恢复通知。进入复制阶段时，脚本向本体发送 `rifle`，增援时也向宿主发送该信号。每个接收者用自己 `events.signal_rifle` 的 `args` 配发装备；齐射等有固定技能 ID 的动作则使用 `mechanic.skills.cast`。见[触发器与信号](TRIGGER_SPEC.md)。

@@ -1,16 +1,15 @@
 # SpectrumMobs
 
-SpectrumMobs 是一个基于 Kotlin 与 TabooLib 的 Minecraft 怪物与技能引擎。项目目标是提供清晰的怪物配置、可静态检查的 Spectrum Script，以及可暂停、可测试、受预算限制的技能运行时。
+SpectrumMobs 是基于 Kotlin 与 TabooLib 的 Minecraft 怪物与技能引擎。用 YAML 定义怪物、阶段、掉落和刷怪规则，用 Spectrum Script（`.sms`）编写可静态检查、等待和打断的技能。
 
-当前仓库处于重写阶段。基础模块、配置模型、YAML 校验、原子重载以及 Spectrum Script 的词法、语法、基础类型检查、Typed IR 和抽象可暂停运行时已经完成；插件层已经接入怪物生成、PDC 身份标记、`damaged` 技能触发、Boss 阶段、声明式掉落、外部集成扩展点和原生技能反馈动作。
+新安装自带熔火守卫。它在半血时进入狂暴阶段，受击可触发带火圈预警的范围技能。具有 `spectrummobs.admin` 权限的玩家可以用 `/spectrummobs mob spawn spectrum:ember_guardian` 体验。
 
 ## 项目模块
 
+- `api`：供第三方插件编译引用的 Java/Bukkit 服务接口。
 - `core`：纯 Kotlin 的领域模型和版本定义，不依赖 Bukkit、Paper 或 TabooLib。
 - `script`：Spectrum Script 的词法、语法、类型检查、Typed IR 和可暂停运行时。
 - `plugin`：TabooLib 插件入口、配置加载、事件监听、实体适配和服务器命令。
-
-模块名称保持简短，避免在每个模块名前重复 `spectrum-` 前缀。
 
 ## 文档
 
@@ -26,25 +25,31 @@ SpectrumMobs 是一个基于 Kotlin 与 TabooLib 的 Minecraft 怪物与技能�
 - [威胁表、行为策略与规则计算器](docs/THREAT_BEHAVIOR_SPEC.md)
 - [遗文聚合体·缄言](docs/GLYPH_BOSS_SPEC.md)
 - [召唤结果、批次归属与临时资源](docs/SUMMON_LIFECYCLE_SPEC.md)
-- [实现计划](docs/IMPLEMENTATION_PLAN.md)
+- [消息与语言](docs/I18N_SPEC.md)
+- [触发器与信号](docs/TRIGGER_SPEC.md)
+- [怪物运行时](docs/MOB_RUNTIME_SPEC.md)
+- [实现历程](docs/IMPLEMENTATION_PLAN.md)
 - [设计决策](docs/DECISIONS.md)
 - [协作约定](AGENTS.md)
 
-## 构建
+## 构建与安装
 
 Windows：
 
 ```text
-gradlew.bat clean build
+.\gradlew.bat clean build
 ```
 
 Linux 或 macOS：
 
 ```text
-./gradlew clean build
+sh gradlew clean build
 ```
 
-插件 JAR 位于 `plugin/build/libs/`。新装只释放熔火守卫及其两个技能。`plugin/build/distributions/` 中的 `magma-lord.zip`、`manuscript.zip`、`skill-samples.zip` 是可选示例：将所选包内的目录合并到 `plugins/SpectrumMobs/`，然后执行 `/spectrummobs reload`。只安装 JAR 不会加载这些包，升级也不会自动删除服主原有的配置。
+将 `plugin/build/libs/SpectrumMobs-<版本>.jar` 放入服务器的 `plugins/` 并启动。默认释放熔火守卫及其两个技能。可选包在 `plugin/build/distributions/`，将所选包内的目录合并到 `plugins/SpectrumMobs/`，再执行 `/spectrummobs reload` 并检查诊断。
+
+- `magma-lord.zip`、`manuscript.zip` 是原版实体 Boss 包，`skill-samples.zip` 提供独立技能示例。
+- `matrix-agent.zip` 需要 SpectrumArsenal，`agent-smith.zip` 还需要 SpectrumEncounters。两个示例都使用 `MANNEQUIN` 和 `player-skin`，需要提供相应实体及皮肤接口的 Paper 版本。
 
 如需自动刷怪，从 `spawner-samples.zip` 选择固定点、全世界或区域示例，修改世界名和坐标后放入 `plugins/SpectrumMobs/spawners/`。[刷怪规则](docs/SPAWNER_SPEC.md)说明了人数、附近上限和重启后的补位行为。
 
@@ -65,7 +70,7 @@ Linux 或 macOS：
 /spectrummobs spawner info spectrum:forge_boss
 ```
 
-命令需要 `spectrummobs.admin` 权限。`skill cast` 和 `mob spawn` 只能由玩家执行，并以玩家当前位置作为上下文。
+`skill cast spectrum:flame_nova` 也会检查技能的半血条件，测试时施法玩家的生命值需在 50% 或以下。命令需要 `spectrummobs.admin` 权限。`skill cast` 和 `mob spawn` 只能由玩家执行，并以玩家当前位置作为上下文。
 
 技能可以使用 `command.run("registered_id", target)` 执行配置白名单命令。`command.raw("...")` 默认关闭，开启 `commands.allow-raw` 后插件启动会警告服主。
 
@@ -85,7 +90,7 @@ Linux 或 macOS：
 
 怪物还可以使用威胁表、周期 `behavior`、`target-rules`、`damage-rules` 和掉落规则函数，让 `fn` 同时参与目标选择、伤害倍率和掉落概率计算。详细字段与运行时语义见 [威胁表、行为策略与规则计算器](docs/THREAT_BEHAVIOR_SPEC.md)。
 
-可选的[熔核君王](docs/BOSS_PACK.md)和[遗文聚合体·缄言](docs/GLYPH_BOSS_SPEC.md)均可直接使用原版实体。旧版缄言去掉了文字环和真假分身，已有服务器的迁移步骤见对应文档。
+可选的[熔核君王](docs/BOSS_PACK.md)和[遗文聚合体·缄言](docs/GLYPH_BOSS_SPEC.md)均可直接使用原版实体。使用过文字环和真假分身的服务器可按缄言文档迁移。
 
 ## TabooLib 说明
 
